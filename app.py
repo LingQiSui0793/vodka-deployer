@@ -3401,7 +3401,7 @@ class PagefilePage(QWidget):
             # 数字输入框单独指定字体、字号与内边距：避免共享样式表时内部编辑框被裁切，
             # 或在部分系统（关闭 ClearType / 非标准缩放）下数字糊成看不懂的笔画。
             spin.setMinimumHeight(44)
-            spin_font = QFont("Segoe UI", 12, QFont.DemiBold)
+            spin_font = QFont("Microsoft YaHei UI", 12)
             spin.setFont(spin_font)
             inner = spin.lineEdit()
             if inner is not None:
@@ -3410,7 +3410,7 @@ class PagefilePage(QWidget):
                 inner.setStyleSheet(
                     "QLineEdit { padding: 0px; margin: 0px; border: 0px; "
                     "background: transparent; color: #1c2742; "
-                    "font-family: 'Segoe UI'; font-size: 16px; font-weight: 600; }"
+                    "font-family: 'Microsoft YaHei UI'; font-size: 16px; font-weight: 400; }"
                 )
             spin.valueChanged.connect(self.on_values_changed)
         self.drive.currentIndexChanged.connect(self.on_drive_changed)
@@ -4075,7 +4075,7 @@ QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: #8c79ee; backgr
 QComboBox { padding-right: 30px; }
 QComboBox::drop-down { border: 0; width: 28px; }
 QComboBox::down-arrow { image: url("__CHEVRON__"); width: 14px; height: 9px; }
-QSpinBox { padding-right: 28px; font-family: "Segoe UI", sans-serif; font-size: 16px; font-weight: 600; }
+QSpinBox { padding-right: 28px; font-family: "Microsoft YaHei UI", sans-serif; font-size: 16px; font-weight: 400; }
 QSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right; width: 26px; border: 0; border-top-right-radius: 8px; background: transparent; }
 QSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; width: 26px; border: 0; border-bottom-right-radius: 8px; background: transparent; }
 QSpinBox::up-button:hover, QSpinBox::down-button:hover { background: #eef0f6; }
