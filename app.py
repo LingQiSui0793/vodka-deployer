@@ -45,7 +45,7 @@ SOFTWARE_UPDATES = [
         "Mod 部署工具补强：scripts/update/plugins/reshade-shaders 结构按原结构落位，散装 .asi 放 mods 根目录。",
         "Menyoo/Kerosene 的 7Z/RAR 包也能自动识别并专用部署；新增 .oiv（OpenIV 包）基础解析。",
         "新增云端更新：从 GitHub 仓库 LingQiSui0793/vodka-deployer 检查并自动更新本软件（SHA256 校验后替换重启）。",
-        "新增功能申请入口：填写想要的功能后提交到 GitHub Issues，作者可直接查看与回复。",
+        "新增功能申请入口：填写想要的功能后直接发送到作者邮箱（也可改用 GitHub Issues 提交）。",
     ]),
     ("1.8.0", "2026-12-27", [
         "新增 English 界面语言：右上角可切换中文 / English，日志、状态、弹窗与报告提示同步翻译，选择会自动保存；非中文系统首次启动默认 English。",
@@ -632,8 +632,7 @@ class FeatureRequestDialog(QDialog):
         title = QLabel("想要什么功能？告诉作者")
         title.setObjectName("donateTitle")
         root.addWidget(title)
-        hint = QLabel("填写后点「提交到 GitHub」，浏览器会打开申请页面（内容已预填），"
-                      "登录 GitHub 后点提交即可。作者会在仓库 Issues 里看到并回复。")
+        hint = QLabel("填写后点「提交申请」，会直接发送到作者邮箱，不需要任何账号。")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         root.addWidget(hint)
@@ -664,7 +663,7 @@ class FeatureRequestDialog(QDialog):
         cancel.setProperty("secondary", True)
         cancel.clicked.connect(self.reject)
         row.addWidget(cancel)
-        submit = QPushButton("提交到 GitHub")
+        submit = QPushButton("提交申请")
         submit.clicked.connect(self._submit)
         row.addWidget(submit)
         root.addLayout(row)
@@ -675,11 +674,29 @@ class FeatureRequestDialog(QDialog):
         if not feature:
             QMessageBox.warning(self, "功能申请", "请先填写想要的功能。")
             return
-        url = self_update.feature_request_url(
-            self.title_edit.text(), feature,
-            self.scenario_edit.toPlainText(), self.contact_edit.text(), APP_VERSION)
-        QDesktopServices.openUrl(QUrl(url))
-        self.accept()
+        title = self.title_edit.text()
+        scenario = self.scenario_edit.toPlainText()
+        contact = self.contact_edit.text()
+        worker = Worker(lambda w: self_update.submit_feature_request(
+            title, feature, scenario, contact, APP_VERSION), self)
+        self._submit_worker = worker
+
+        def on_success(_result):
+            QMessageBox.information(self, "功能申请", "申请已发送到作者邮箱，感谢反馈！")
+            self.accept()
+
+        def on_failure(message):
+            answer = QMessageBox.question(
+                self, "功能申请",
+                f"{message}\n\n改用 GitHub Issues 提交吗？（需要 GitHub 账号）")
+            if answer == QMessageBox.Yes:
+                url = self_update.feature_request_url(title, feature, scenario, contact, APP_VERSION)
+                QDesktopServices.openUrl(QUrl(url))
+                self.accept()
+
+        worker.succeeded.connect(on_success)
+        worker.failed.connect(on_failure)
+        worker.start()
 
 
 class ModDropZone(QFrame):

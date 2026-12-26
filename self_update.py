@@ -27,6 +27,8 @@ REPO_NAME = "vodka-deployer"
 REPO_URL = f"https://github.com/{REPO_OWNER}/{REPO_NAME}"
 API_LATEST = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases/latest"
 EXE_NAME = "Vodka一键部署助手.exe"
+# 功能申请接收邮箱（FormSubmit 表单服务转发，首次提交需在邮箱点激活确认）
+FEATURE_REQUEST_EMAIL = "3415405592@qq.com"
 
 
 def feature_request_url(title: str, feature: str, scenario: str, contact: str, version: str) -> str:
@@ -43,6 +45,40 @@ def feature_request_url(title: str, feature: str, scenario: str, contact: str, v
             f"&title={quote(title)}&feature={quote(feature.strip())}"
             f"&scenario={quote(scenario.strip())}&contact={quote(contact.strip())}"
             f"&version={quote('v' + version)}")
+
+
+def submit_feature_request(title: str, feature: str, scenario: str,
+                           contact: str, version: str) -> None:
+    """通过 FormSubmit 把功能申请直接发到作者邮箱；失败抛 RuntimeError。"""
+    if not FEATURE_REQUEST_EMAIL:
+        raise RuntimeError("功能申请邮箱未配置。")
+    import requests
+    payload = {
+        "_subject": f"[功能申请] {title.strip() or '新功能申请'}（VODKA 一键部署助手 v{version}）",
+        "_template": "table",
+        "想要的功能": feature.strip(),
+        "使用场景": scenario.strip() or "（未填）",
+        "联系方式": contact.strip() or "（未填）",
+        "软件版本": f"v{version}",
+    }
+    try:
+        response = requests.post(
+            f"https://formsubmit.co/ajax/{FEATURE_REQUEST_EMAIL}",
+            json=payload, timeout=30,
+            headers={"Accept": "application/json", "User-Agent": "VodkaDeployer"})
+    except Exception as exc:
+        raise RuntimeError(f"提交失败：无法连接表单服务（{exc}）。") from exc
+    if response.status_code != 200:
+        raise RuntimeError(f"提交失败：表单服务返回 HTTP {response.status_code}。")
+    try:
+        data = response.json()
+    except ValueError:
+        data = {}
+    if str(data.get("success", "")).lower() not in ("true", "1"):
+        message = str(data.get("message") or "")
+        if "activation" in message.lower() or "activate" in message.lower():
+            raise RuntimeError("表单服务尚未激活：请作者先到邮箱点击 FormSubmit 的激活确认邮件。")
+        raise RuntimeError(f"提交失败：{message or '表单服务未确认接收。'}")
 
 
 def normalize_release(raw: dict) -> dict:
