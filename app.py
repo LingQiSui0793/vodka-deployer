@@ -39,6 +39,7 @@ SOFTWARE_UPDATES = [
     ("1.8.2", "2026-12-27", [
         "修复 GitHub 接口限流（HTTP 403）时检查更新失败：软件云端更新与 Menyoo/Kerosene 更新检查自动改走备用通道。",
         "修复虚拟内存页数字输入框数字显示乱码（可变字体字重渲染问题）。",
+        "软件更新报告完整内容直接显示在使用说明页界面内，不再需要生成文件查看。",
     ]),
     ("1.8.1", "2026-12-27", [
         "Mod 部署工具补强：scripts/update/plugins/reshade-shaders 结构按原结构落位，散装 .asi 放 mods 根目录。",
@@ -3672,11 +3673,11 @@ class HelpPage(QWidget):
         report_title = QLabel(f"软件更新报告（本软件 v{APP_VERSION}）")
         report_title.setObjectName("sectionTitle")
         report_lay.addWidget(report_title)
-        latest_lines = "\n".join("· " + item for item in SOFTWARE_UPDATES[0][2])
-        report_summary = QLabel(f"最近更新（v{SOFTWARE_UPDATES[0][0]}）：\n{latest_lines}")
-        report_summary.setWordWrap(True)
-        report_summary.setObjectName("muted")
-        report_lay.addWidget(report_summary)
+        self.report_text = QPlainTextEdit()
+        self.report_text.setReadOnly(True)
+        self.report_text.setMinimumHeight(280)
+        self.refresh_report()
+        report_lay.addWidget(self.report_text)
         report_row = QHBoxLayout()
         self.report_button = QPushButton("生成并打开软件更新报告")
         self.report_button.clicked.connect(self.open_update_report)
@@ -3689,6 +3690,9 @@ class HelpPage(QWidget):
         root.insertWidget(1, report_card)
         root.addWidget(card)
         root.addStretch(1)
+
+    def refresh_report(self):
+        self.report_text.setPlainText(i18n.tr(software_update_report_text()))
 
     def open_update_report(self):
         try:
@@ -3911,6 +3915,8 @@ class MainWindow(QMainWindow):
             self.language_combo.blockSignals(False)
         self.sidebar.setFixedWidth(248 if language == "en" else 218)
         i18n.apply_to_widget(self)
+        if hasattr(self, "help_page"):
+            self.help_page.refresh_report()
         if hasattr(self, "modifier_page"):
             self.modifier_page.refresh_source_label()
             i18n.apply_to_widget(self.modifier_page)
