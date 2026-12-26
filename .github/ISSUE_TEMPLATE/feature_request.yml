@@ -1,0 +1,27 @@
+name: 功能申请
+description: 想要什么新功能？在这里申请，作者会查看并回复。
+title: "[功能申请] "
+labels: ["功能申请"]
+body:
+  - type: textarea
+    id: feature
+    attributes:
+      label: 想要的功能
+      description: 详细描述你想要的功能
+    validations:
+      required: true
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景
+      description: 你会在什么情况下用它
+  - type: input
+    id: contact
+    attributes:
+      label: 联系方式
+      description: QQ / 抖音 / 邮箱（选填）
+  - type: input
+    id: version
+    attributes:
+      label: 软件版本
+      description: 例如 v1.8.1

@@ -1,0 +1,102 @@
+﻿VODKA 一键部署助手 1.7.0
+作者 / 抖音：凌霜镜
+========================
+
+一、启动
+解压便携包后，双击文件夹里的“Vodka一键部署助手.exe”。所有功能均在同一个软件窗口内，无需安装 Python。每次运行目录版 EXE 会自动在桌面生成/更新“VODKA 一键部署助手.lnk”快捷方式（固定同名、指向当前运行的程序并带版本号描述，下次可直接从桌面打开；以后运行更新的版本会自动覆盖旧版快捷方式并清理带旧版本号的部署助手快捷方式）。\n使用说明页最上方有“软件更新报告”卡片，显示本软件最近更新内容，点“生成并打开软件更新报告”会把报告保存到 %LOCALAPPDATA%\\VodkaDeployer\\reports\\软件更新报告-v版本号.txt 并打开。
+窗口标题与左侧栏显示当前版本号（1.7.0），每次更新迭代都会递增版本号。
+本版改为目录版（onedir）：EXE 旁边的 `_internal` 文件夹是运行必需文件，请保持 EXE 与 `_internal` 在同一个文件夹内，不要只复制 EXE 或单独移动它；启动时不再把内置资源解压到临时目录，双击即可快速打开窗口（秒开）。
+请把整个文件夹放在桌面等可写目录运行；软件的报告与日志写入 `%LOCALAPPDATA%\VodkaDeployer\logs`。
+内置约 674 MB 离线运行库、约 73 MB 的 Menyoo DX12 载荷与约 10 MB 的 Kerosene 载荷随 `_internal` 一起提供，启动时无需释放，不会拖慢打开速度。
+
+二、一键部署
+1. 准备 VODKA 全量 ZIP/7Z/RAR：官方包（标准格式 vodka-win64-v版本号.zip；文件名没写版本号时，放在带版本号的文件夹里也可以，如 VODKA-v0.9.2\vodka-win64.zip）。
+   也支持第三方 VODKA 分支全量包（例如 vodka-continued 1.1.0-beta.2）：同一层含「<分支名>.exe + <分支名>-launcher.exe」即成对认可（官方为 vodka.exe + vodka-launcher.exe，vodka-continued 为 vodka-continued.exe + vodka-continued-launcher.exe）。预检、解压、一键部署、VODKA 更新工具、桌面快捷方式/打开启动器、运行库检查与修改器部署都按分支处理；目录里同时存在官方与分支时优先用分支启动器。分支包放单独文件夹更清楚；扫描多个包时仍按版本号优先最新（分支版本号更高时会被自动选中）。
+2. 软件启动后自动扫描所有本地磁盘（桌面、下载、文档以及各盘文件夹，跳过系统/程序/缓存目录），找到多个全量包时按版本号自动选用最新版；有新版就用新版。也可点“扫描全量包”重新扫描，或手动选择全量包文件夹。
+3. 安装目标目录与全量包文件夹始终是同一个目录：修改任意一个，另一个立即同步；扫描或选择全量包后，两者一起切换到最新全量包所在文件夹（本体文件夹，例如 E:\gta\资源\启动器\N卡VODKA\092）。部署/解压直接落在该文件夹，不再自动改去检测到的其它 VODKA 目录。解压时如果压缩包内没有顶层文件夹，软件会自动建立专用文件夹（官方如 VODKA-v0.9.2-vodka-win64，第三方分支如 vodka-continued-1.1.0-beta.2-win64），启动器文件不会散落在目标目录里。
+   桌面快捷方式图标自动修复：每次启动新版都会刷新“VODKA 一键部署助手.lnk”；如果桌面已有“VODKA 启动器.lnk”但显示成空白文档图标（旧版写入图标方式有误，或快捷方式是从别的电脑复制来的失效目标），会自动按真实 VODKA 目录重写为正常的橙色 V 图标。若 VODKA 目录已不存在，则该快捷方式需在重新部署后重新生成。
+4. 软件已内置“VODKA 运行库一键安装包 0.9.0 · By Ling”，无需另行寻找或解压运行库工具。
+5. 点击“开始一键部署”会依次执行四步：全盘扫描最新全量包 → 解压验证 → 内置离线运行库全量安装 → NVIDIA 优化 → 桌面创建快捷方式、打开 VODKA 启动器并检查。四个步骤卡片右上角都有“单独执行”按钮，可以只做其中任意一步（例如只解压、只装运行库、只做 NVIDIA 优化、只打开启动器并检查），互不连带；单独执行第 2/4 步前需先有可用的 VODKA 目录（原目录或先执行第 1 步解压）。一键部署时会先检查安装目标（即全量包文件夹）里有没有已解压好的 VODKA 目录（同时含 vodka.exe 和 vodka-launcher.exe）：有且版本不早于最新全量包时直接跳过第 1 步解压（状态显示“已跳过”），从第 2 步继续；若全量包版本更新则仍会解压新版。
+   一键部署页右上角“使用教程”按钮：点一下用本机默认播放器播放内置《VODKA 一键部署教程》视频（随完整便携包附带在 _internal/assets/tutorials，离线可用，不要只复制 exe）。
+6. 内置安装器会安装必选及全部可选组件，并在复制前后逐个校验 SHA256。相同文件会跳过，不同旧文件会先备份。内置副本另按 VODKA 0.9.2 官方清单补齐了 7 个许可证/说明文本，共 39 个文件；原始 32 个文件保持不变。
+7. 若内置 0.9.0 运行库与当前 VODKA 主程序的官方必需清单有差异，软件会再执行官方 get-runtimes.ps1 联网补齐；驱动更新需在打开的 NVIDIA App 驱动页中联网进行。
+
+三、NVIDIA 说明
+着色器缓存通过 NVIDIA 官方 NVAPI 设置为“开启、无限制”，并重新读取验证。
+第 3 步只做两件事：把着色器缓存设为无限制并回读验证；随后直接打开 NVIDIA App 的“驱动程序”页面。打开方式为两步：先不带参数启动 NVIDIA App，等主窗口出现后再发送 --url-route=/nvapp/drivers 让窗口切到“驱动程序”页（NVIDIA App 已在运行时直接发送该路由并前置显示）；不再用冷启动带 /drivers 的旧写法，避免卡在深色启动画面。不检查驱动更新、不弹确认框。找不到或启动不了 NVIDIA App 时，依次改用 GeForce Experience、默认浏览器 NVIDIA 官方驱动下载页（https://www.nvidia.cn/Download/index.aspx?lang=cn）。
+
+四、打开启动器与检查
+最后一步不会启动游戏：软件读取全量包里的 VODKA 启动器版本号（如 v0.9.2），在桌面创建“VODKA 启动器”快捷方式（描述中带版本号，每次更新后自动刷新为最新版本），并只打开 VODKA 启动器（vodka-launcher.exe）。
+随后按当前包内清单检查必需文件与 SHA256（官方包与第三方分支各自的 scripts\get-runtimes.ps1），同时检查分支主程序/启动器、VC++、WebView2、DirectX 和 PowerShell。
+可在 VODKA 的 System → Runtimes 中复核；本软件的“运行库检查”页会列出缺失、校验不符、必需和可选项目，并可“一键修复”（见第八节）。
+
+五、VODKA 更新
+拖入最新 VODKA 全量包，选择原启动器目录，点击“备份并覆盖更新”。页面右上角“使用教程”按钮会用本机默认播放器播放内置《VODKA 更新工具保姆级图解》教程视频（离线可用，随完整便携包附带）。
+软件先备份所有将被覆盖的文件，再覆盖程序；不删除存档、配置、缓存或其他额外文件。更新后显示简洁版更新内容与启动器版本号。
+拖入或选择压缩包时会立即预检：同一层里必须同时有主程序与启动器（官方 vodka.exe + vodka-launcher.exe；第三方分支如 vodka-continued.exe + vodka-continued-launcher.exe），不符合会当场提示“这不是可用的 VODKA 全量包”，不会误选中。
+点更新前会先检查 VODKA 是否仍在运行（官方 vodka.exe / vodka-launcher.exe 以及 vodka-continued 等第三方分支进程），未退出会弹窗提醒先完全退出；覆盖分支包后版本号保留预发布后缀（如 1.1.0-beta.2）。
+更新过程中按钮右侧会显示进度条；若校验、解压、备份或覆盖任一步失败，会弹窗写明具体原因（如包结构不对、RAR 缺 7z、目录冲突）并保持原目录不被修改，不再出现“点了没反应”。
+“从官网获取全量包”：点“获取官网版本”会按顺序查询官方发布接口（git.vodka.build → git.gtahub.st 官方镜像 → GitHub），把可用版本按新到旧列在下拉框里（标注最新稳定版/预发布与大小）；选择任意版本后点“下载并选中”，软件下载 vodka-win64.zip 与同版本 SHA256SUMS.txt 到“下载\VODKA全量包\<版本号>\”，校验 SHA256 通过后自动选中该包，可直接“备份并覆盖更新”。如果官网/官方镜像当前都不可用，会自动改用官方镜像站上的社区备份镜像（界面明确标注来源，仍按同版本 SHA256SUMS.txt 校验）；仍失败时会显示具体原因，可点“打开官网”手动下载或直接拖入已有全量包。
+右上角“最新更新内容报告在这里 →”按钮会打开作者的抖音主页（https://www.douyin.com/user/self?from_tab_name=main）查看最新更新内容报告。
+
+六、虚拟内存
+1. “当前设置”读取注册表分页文件配置，列出物理内存、系统是否自动管理，以及每个盘符的 pagefile.sys：初始大小与最大值（同时换算成 GB）；显示“系统管理”的条目表示由 Windows 按需管理。
+2. 提供与右侧参考图一一对应的常用档位：8G 内存（初始 8192 / 最大 12288）、16G 内存（16384 / 24576）、32G 内存（32768 / 49152）。点档位只会把数值填入“初始大小 / 最大值”，不会立即修改系统；确认后再点“应用设置”并同意确认框。
+3. “设置盘符”默认选中已有分页文件的盘符，并自动填入该盘当前数值（系统管理的盘不覆盖输入框）；切换盘符也会填入该盘已有数值，没有则可手动填写或点档位。
+4. 应用设置会请求管理员授权（UAC），通过注册表 PagingFiles 与 AutomaticManagedPagefile 写入：会先移除 Windows 自动管理的通配占位项（如 ?:\pagefile.sys），否则“自动管理”仍会被系统视为开启；保留其他盘已有分页文件、先写列表后关自动管理、失败自动回滚，写入后再次读取校验，确认数值已真正写入后才提示成功；重启计算机后生效。原设置会先保存到报告目录。
+5. “恢复系统管理”恢复 Windows 自动管理所有盘符的分页文件（PagingFiles 改回 ?:\pagefile.sys 并打开自动管理开关）；“重新读取当前值”重新读取系统设置。
+6. “高级系统设置”会请求管理员授权（UAC），同意后打开 Windows 的“系统属性 → 高级”窗口；取消授权不会做任何修改。
+
+七、修改器部署（Menyoo / Kerosene / 自带压缩包）—— 官方 VODKA 与 Vodka Continued 等分支通用
+1. 在顶部工具栏或左侧导航点击“修改器部署”，在页面顶部三个选项中选择：Menyoo DX12 v4.1.0、Kerosene 0.14.5-alpha（备注：可以无限死眼）、自带修改器压缩包。
+2. 软件启动后在后台自动定位 VODKA 启动器所在文件夹（顺序：启动器配置 → 桌面/开始菜单快捷方式 → 非系统盘 3 层），修改器始终部署到启动器所在文件夹；也可点“浏览”手动选择。官方 VODKA（vodka.exe + vodka-launcher.exe）与 Vodka Continued 等第三方分支（如 vodka-continued.exe + vodka-continued-launcher.exe）都可识别，页面会显示当前分支；分支存在时优先使用分支启动器目录。运行中拦截、主程序保护、备份、SHA256 校验与部署报告全部按当前分支处理。
+3. Menyoo DX12 v4.1.0：
+   - 安装模式：完整版（Trainer + Online Co-Op，默认）/ 单人修改器（Trainer）/ 联机合作（Online Co-Op）；可勾选“附带 Chaos & Fun Pack 混沌插件”。
+   - 只写入 <VODKA目录>\mods\：mods\MenyooDX12.dll 与 mods\menyooStuff\（配置、8 国语言含简体中文、807 张预览图卡、脚本/插件等，共 867 个文件）；可选 mods\menyooStuff\plugins\menyoo_chaos_pack.dll。
+   - 不改 dxgi.dll / version.dll / 游戏本体；被覆盖的旧文件先移到 mods.bak-menyoo-<时间>\，写入后逐文件校验 SHA256。
+   - 部署完成后回到 VODKA / Vodka Continued 启动器刷新 Mods 列表并启用 MenyooDX12，再进游戏：F4 呼出/关闭菜单，F6 传送到路点（Shift+F6 路点管理器），Ctrl+F7 热重载配置、语言包与脚本。
+4. Kerosene 0.14.5-alpha（备注：可以无限死眼）：
+   - 写入 <VODKA目录>\xinput1_4.dll（ViceHook 加载器，放在主程序旁边，官方 vodka.exe 与分支 vodka-continued.exe 同目录通用）+ mods\ViceHook.dll + mods\Kerosene.asi + mods\Kerosene\（数据、主题、简体中文等语言包、更新器等，共 245 个文件），并写入 mods\Kerosene\version.txt。
+   - 不改 vodka.exe / vodka-continued.exe 等 VODKA 自身文件，也不动 Menyoo 的文件和你已有的设置、书签；被覆盖或移走的旧文件先备份到 <VODKA目录>\Kerosene-backup\<时间>\；写入后逐文件校验 SHA256。
+   - 检测到 VODKA 正在运行时会停止部署，请先完全退出游戏；若已有其他模组的 xinput1_4.dll，会先备份旧文件再替换并在确认框提示。
+   - VODKA / Vodka Continued 启动器的 Mods 开关无法开关 Kerosene（它由根目录 xinput1_4.dll 启动 ViceHook 加载）；不想用时把 VODKA 根目录的 xinput1_4.dll 改名即可（如 Vodka Continued 提示 VISE 代理不一致，同样改名即可停用）。
+   - 进游戏按 F4 呼出菜单（F3 纯净录制、F2 幽灵视角、F11 穿墙、F12 第一人称、F1 Spooner 模式）；Settings → Language 可切简体中文，重启游戏生效。
+5. 自带修改器压缩包（别人丢给你一个修改器 ZIP/7Z/RAR，帮他们部署）：
+   - 选择“自带修改器压缩包”，点“浏览”选择压缩包，或直接把压缩包拖进“修改器部署”页面（会自动切到自定义模式）；确认 VODKA 目录后点右上角“部署自定义压缩包”。
+   - 放置方式默认“自动判断”：压缩包里有 mods\ 文件夹 → 按原结构部署到 VODKA 根目录（mods\... 进 <VODKA>\mods\...，根目录加载器 DLL 留在 <VODKA>\）；没有 mods\ 文件夹的散文件或带包装文件夹 → 放进 <VODKA>\mods\<压缩包名>\ 专用文件夹，不散落。也可手动选“VODKA 根目录”或“放进 mods\<压缩包名>\ 专用文件夹”。
+   - 支持 ZIP / 7Z / RAR；被覆盖的旧文件先备份到 <VODKA>\mods.bak-custom-<时间>\，内容一致自动跳过，重复部署提示“已是最新”；写入后逐文件校验 SHA256；检测到 VODKA 运行时会停止部署。
+   - 保护：拒绝压缩包里的任何 VODKA 主程序/启动器（vodka.exe / vodka-launcher.exe / vodka-continued.exe / vodka-continued-launcher.exe 等分支文件），拒绝路径穿越与符号链接；不删除其他修改器或存档。
+6. 两个内置修改器默认都用 F4 呼出：同时安装可能互相干扰，建议只保留一个，或在游戏内设置里改键。软件状态区会提示冲突与已有加载器情况。
+7. 部署前逐文件比对 SHA256：内容一致自动跳过；重复部署且内容一致时提示“已是最新”，不改动任何文件。
+8. 部署报告保存在 %LOCALAPPDATA%\VodkaDeployer\logs\Menyoo部署-<时间>.txt、Kerosene部署-<时间>.txt 或 自定义修改器部署-<时间>.txt。
+9. 卸载：Menyoo 删除 mods\MenyooDX12.dll 和 mods\menyooStuff\；Kerosene 删除 xinput1_4.dll、mods\ViceHook.dll、mods\Kerosene.asi 和 mods\Kerosene\；自定义修改器按报告里的文件清单删除；覆盖过的旧文件在对应备份目录。
+
+八、运行库检查与一键修复（官方 VODKA 与 Vodka Continued 等分支通用）
+1. 打开“运行库检查”页会自动检索 VODKA 目录，流程与“一键部署”寻找文件夹完全一致：先扫描所有磁盘找最新全量包 → 看最新包所在文件夹里是否已有解压好的 VODKA 目录（官方或分支成对主程序+启动器）→ 再用启动器配置 / 桌面与开始菜单快捷方式 / 非系统盘 3 层定位到的已安装目录。也可点“自动查找 VODKA 目录”重试或手动浏览；识别到分支后会显示“已识别：Vodka Continued（vodka-continued.exe + vodka-continued-launcher.exe）”之类的提示。
+2. “开始检查”按当前目录所属分支的 scripts\get-runtimes.ps1 清单逐项核验文件与 SHA256，并检查当前分支主程序/启动器、VC++ 2015-2022 x64/x86、WebView2、DirectX 与 PowerShell；可勾选“同时检查可选组件”。
+3. 点“一键修复”并确认后：
+   - VODKA 目录内缺失或校验不符的运行库文件：用内置离线运行库包重装（旧文件自动备份到 _VODKA-runtime-backup-<时间>\）并逐个校验 SHA256；当前清单仍有差异时联网执行官方 get-runtimes.ps1 补齐；
+   - VC++ 2015-2022 x64 / x86、WebView2 缺失：从微软官方地址下载安装包，核验 Microsoft 数字签名后静默安装（会弹出管理员授权 UAC，请点“是”）；安装包缓存在 %LOCALAPPDATA%\VodkaDeployer\redist；
+   - DirectX 系统文件、PowerShell、VODKA 主程序 / 启动器缺失：自动修复不适用，修复报告会逐条给出处理建议（例如重新解压全量包、运行 sfc /scannow）；
+   - 修复只动运行库与系统运行库组件，不会改动游戏本体、存档、配置或修改器。
+4. 修复结束后自动复检并弹出结果，明细可在下方列表查看；“导出检查报告”可保存复检报告；完整修复报告保存在 %LOCALAPPDATA%\VodkaDeployer\logs\运行库一键修复-<时间>.txt。
+
+九、报告位置
+%LOCALAPPDATA%\VodkaDeployer\logs
+包含运行库检查报告、运行库一键修复报告、修改器部署报告和虚拟内存修改前备份。
+
+十、安全提示
+仅使用 VODKA 官方发布包，并核对官方 SHA256。更新前关闭 VODKA。驱动安装期间不要强制关机。
+修改器仅用于单人/合作模式，请勿在公开战局使用。
+本 EXE 未做商业代码签名；如 Windows SmartScreen 提示，请确认文件来自本次交付并核对随附 SHA256。
+
+十一、v1.8.0 新增：English / GitHub 更新 / Mod 压缩包部署工具
+1. English 界面：右上角可切换中文 / English，日志、状态、弹窗同步翻译，选择会自动保存；非中文系统首次启动默认 English。
+2. 修改器 GitHub 更新：修改器页标注原作者与 GitHub 原仓库——Menyoo DX12 原作者 joeplenty（https://github.com/joeplenty/menyoo-dx12），Kerosene 原作者 ACDevkit（https://github.com/ACDevkit/Kerosene）。点“检查 GitHub 更新”查看原仓库最新版与更新内容；点“从 GitHub 获取最新版并部署”会从原仓库下载最新更新包、按原仓库 SHA256SUMS 校验后部署到 VODKA 目录，旧文件先备份，更新完成后弹出窗口显示本次更新内容。
+3. Mod 压缩包部署工具：把别人给的 Mod 压缩包（ZIP / 7Z / RAR）拖到软件任意位置即可自动部署，可一次拖多个；自动识别 Menyoo / Kerosene / 通用 Mod 并放到正确位置，与已部署修改器重复的包自动跳过，不重复部署。
+4. Mod 文档原作者：重生游戏（抖音），文档地址：https://www.kdocs.cn/l/caDJjXJjKZMO （修改器页可一键打开）。
+
+十二、v1.8.1 新增：Mod 识别补强 / 云端更新 / 功能申请
+1. Mod 部署补强：scripts/update/plugins/reshade-shaders 结构按原结构落位；散装 .asi 插件放 mods 根目录；Menyoo/Kerosene 的 7Z/RAR 包也能自动识别；新增 .oiv（OpenIV 包）基础解析（需写入 rpf 内部的条目会跳过并提示）。
+2. 云端更新：右上角「检查软件更新」从 GitHub 仓库 https://github.com/LingQiSui0793/vodka-deployer 的 Releases 检查新版，显示更新内容，确认后下载便携版 ZIP、按 SHA256SUMS.txt 校验、自动替换并重启。
+3. 功能申请：右上角「功能申请」填写想要的功能后提交到 GitHub Issues，作者可直接查看与回复。

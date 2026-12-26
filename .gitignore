@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+build*/
+dist*/
+artifacts/
+backup-*/
+# 大型内嵌资源不进源码仓库（见 README），便携版在 Releases 下载
+assets/*.zip
+assets/*.ttf
+assets/*.jpg
+assets/*.ico
+assets/*.png
+assets/tutorials/
