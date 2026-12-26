@@ -32,10 +32,13 @@ import runtime_check
 import vodka_layout
 
 APP_NAME = "VODKA 一键部署助手"
-APP_VERSION = "1.8.1"
+APP_VERSION = "1.8.2"
 ORG_NAME = "VodkaDeployer"
 
 SOFTWARE_UPDATES = [
+    ("1.8.2", "2026-12-27", [
+        "修复 GitHub 接口限流（HTTP 403）时检查更新失败：软件云端更新与 Menyoo/Kerosene 更新检查自动改走备用通道。",
+    ]),
     ("1.8.1", "2026-12-27", [
         "Mod 部署工具补强：scripts/update/plugins/reshade-shaders 结构按原结构落位，散装 .asi 放 mods 根目录。",
         "Menyoo/Kerosene 的 7Z/RAR 包也能自动识别并专用部署；新增 .oiv（OpenIV 包）基础解析。",

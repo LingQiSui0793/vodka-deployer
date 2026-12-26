@@ -100,3 +100,5 @@
 1. Mod 部署补强：scripts/update/plugins/reshade-shaders 结构按原结构落位；散装 .asi 插件放 mods 根目录；Menyoo/Kerosene 的 7Z/RAR 包也能自动识别；新增 .oiv（OpenIV 包）基础解析（需写入 rpf 内部的条目会跳过并提示）。
 2. 云端更新：右上角「检查软件更新」从 GitHub 仓库 https://github.com/LingQiSui0793/vodka-deployer 的 Releases 检查新版，显示更新内容，确认后下载便携版 ZIP、按 SHA256SUMS.txt 校验、自动替换并重启。
 3. 功能申请：右上角「功能申请」填写想要的功能后提交到 GitHub Issues，作者可直接查看与回复。
+
+十三、v1.8.2 修复：GitHub 接口限流（HTTP 403）时，软件云端更新与修改器更新检查自动改走备用通道，不再直接失败。

@@ -25,3 +25,24 @@ def test_feature_request_url_prefills_issue():
     url = self_update.feature_request_url("备份存档", "一键备份", "换电脑", "QQ123", "1.8.1")
     assert url.startswith("https://github.com/LingQiSui0793/vodka-deployer/issues/new?")
     assert "template=feature_request.yml" in url
+
+
+def test_fallback_latest_builds_asset_urls(monkeypatch):
+    import modifier_updates
+    monkeypatch.setattr(modifier_updates, "latest_tag_via_redirect", lambda url, timeout=20.0: "v9.9.9")
+    rel = self_update._fallback_latest(403)
+    assert rel["version"] == "9.9.9"
+    assert rel["asset"]["name"] == "VodkaDeployer-portable-v9.9.9.zip"
+    assert rel["asset"]["browser_download_url"].endswith("/releases/download/v9.9.9/VodkaDeployer-portable-v9.9.9.zip")
+    assert rel["sums"]["name"] == "SHA256SUMS.txt"
+
+
+def test_modifier_fallback_release_names(monkeypatch):
+    import modifier_updates
+    monkeypatch.setattr(modifier_updates, "latest_tag_via_redirect", lambda url, timeout=20.0: "v4.3.2")
+    rel = modifier_updates._fallback_release("menyoo", 5)
+    assert rel["asset"]["name"] == "Menyoo-DX12-v4.3.2-Windows-x64.zip"
+    monkeypatch.setattr(modifier_updates, "latest_tag_via_redirect", lambda url, timeout=20.0: "v0.15.0-alpha")
+    rel = modifier_updates._fallback_release("kerosene", 5)
+    assert rel["asset"]["name"] == "Kerosene-0.15.0-alpha-larp.zip"
+    assert rel["sums"]["name"] == "Kerosene-0.15.0-alpha-SHA256SUMS.txt"

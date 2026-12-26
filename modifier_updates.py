@@ -131,6 +131,46 @@ def normalize_release(kind: str, raw: dict) -> dict:
     }
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def latest_tag_via_redirect(repo_url: str, timeout: float = 20.0) -> str:
+    """API 限流时的兜底：github.com/releases/latest 会 302 到最新 tag 页面。"""
+    opener = urllib.request.build_opener(_NoRedirect)
+    request = urllib.request.Request(f"{repo_url}/releases/latest",
+                                     headers={"User-Agent": _USER_AGENT})
+    try:
+        opener.open(request, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        location = exc.headers.get("Location", "") if exc.headers else ""
+        match = re.search(r"/releases/tag/([^/?#]+)", location)
+        if match:
+            from urllib.parse import unquote
+            return unquote(match.group(1))
+        raise
+    raise RuntimeError("无法从 GitHub 跳转地址解析最新版本号。")
+
+
+def _fallback_release(kind: str, timeout: float) -> dict:
+    source = source_info(kind)
+    tag = latest_tag_via_redirect(source["repo_url"], timeout)
+    version = tag[1:] if tag.lower().startswith("v") else tag
+    base = f"{source['repo_url']}/releases/download/{tag}"
+    if kind == "menyoo":
+        asset_name, sums_name = f"Menyoo-DX12-{tag}-Windows-x64.zip", "SHA256SUMS.txt"
+    else:
+        asset_name = f"Kerosene-{version}-larp.zip"
+        sums_name = f"Kerosene-{version}-SHA256SUMS.txt"
+    raw = {"tag_name": tag, "name": tag,
+           "html_url": f"{source['repo_url']}/releases/tag/{tag}",
+           "body": "（GitHub 接口限流，更新说明请到原仓库发布页查看。）",
+           "assets": [{"name": asset_name, "browser_download_url": f"{base}/{asset_name}", "size": 0},
+                      {"name": sums_name, "browser_download_url": f"{base}/{sums_name}", "size": 0}]}
+    return normalize_release(kind, raw)
+
+
 def fetch_latest(kind: str, timeout: float = 20.0) -> dict:
     """查询 GitHub 原仓库的最新正式发布（releases/latest）。"""
     source = source_info(kind)
@@ -139,6 +179,10 @@ def fetch_latest(kind: str, timeout: float = 20.0) -> dict:
         with _request(url, timeout=timeout) as response:
             payload = response.read()
     except Exception as exc:
+        try:
+            return _fallback_release(kind, timeout)
+        except Exception:
+            pass
         raise RuntimeError(
             f"无法从 GitHub 原仓库获取 {source['name']} 最新版（{_short_error(exc)}）。\n"
             f"原作者：{source['author']}\n原仓库：{source['repo_url']}"

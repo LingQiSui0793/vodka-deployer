@@ -87,11 +87,32 @@ def fetch_latest() -> dict:
     if response.status_code == 404:
         raise RuntimeError("GitHub 仓库还没有发布任何版本，暂时无法云端更新。")
     if response.status_code != 200:
-        raise RuntimeError(f"检查软件更新失败：GitHub 返回 HTTP {response.status_code}。")
+        return _fallback_latest(response.status_code)
     release = normalize_release(response.json())
     if not release["asset"]:
         raise RuntimeError("最新 Release 里没有便携版 ZIP，无法云端更新，请到 GitHub 手动下载。")
     return release
+
+
+def _fallback_latest(api_status: int) -> dict:
+    """API 限流（403 等）时走 github.com 跳转拿 tag，按固定文件名拼下载地址。"""
+    import modifier_updates
+    import requests
+    try:
+        tag = modifier_updates.latest_tag_via_redirect(REPO_URL)
+    except Exception as exc:
+        raise RuntimeError(
+            f"检查软件更新失败：GitHub 接口返回 HTTP {api_status}（多为限流），"
+            "备用通道也失败，请稍后再试。") from exc
+    base = f"{REPO_URL}/releases/download/{tag}"
+    asset_name = f"VodkaDeployer-portable-{tag}.zip"
+    raw = {"tag_name": tag, "name": tag,
+           "html_url": f"{REPO_URL}/releases/tag/{tag}",
+           "body": "（GitHub 接口限流，更新说明请到发布页查看。）",
+           "assets": [{"name": asset_name, "browser_download_url": f"{base}/{asset_name}", "size": 0},
+                      {"name": "SHA256SUMS.txt",
+                       "browser_download_url": f"{base}/SHA256SUMS.txt", "size": 0}]}
+    return normalize_release(raw)
 
 
 def is_newer(release_version: str, current_version: str) -> bool:
