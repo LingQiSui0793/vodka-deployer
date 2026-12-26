@@ -32,10 +32,13 @@ import runtime_check
 import vodka_layout
 
 APP_NAME = "VODKA 一键部署助手"
-APP_VERSION = "1.8.2"
+APP_VERSION = "1.8.3"
 ORG_NAME = "VodkaDeployer"
 
 SOFTWARE_UPDATES = [
+    ("1.8.3", "2026-12-27", [
+        "虚拟内存页数字输入框改用自制控件，彻底修复数字显示乱码。",
+    ]),
     ("1.8.2", "2026-12-27", [
         "修复 GitHub 接口限流（HTTP 403）时检查更新失败：软件云端更新与 Menyoo/Kerosene 更新检查自动改走备用通道。",
         "修复虚拟内存页数字输入框数字显示乱码（可变字体字重渲染问题）。",
@@ -3345,6 +3348,80 @@ def _pagefile_drive(name):
     return text
 
 
+
+class NumberSpin(QWidget):
+    """自制数字输入框：QSpinBox 内部编辑框在部分系统上数字显示乱码，改用普通输入框。"""
+
+    valueChanged = Signal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._min, self._max, self._step = 0, 262144, 1024
+        self._suffix = ""
+        self._special = ""
+        self._value = 0
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.edit = QLineEdit()
+        self.edit.setMinimumHeight(44)
+        self.edit.editingFinished.connect(self._commit_text)
+        layout.addWidget(self.edit, 1)
+        buttons = QVBoxLayout()
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.setSpacing(0)
+        self.up_button = QToolButton()
+        self.up_button.setText("▲")
+        self.down_button = QToolButton()
+        self.down_button.setText("▼")
+        for button in (self.up_button, self.down_button):
+            button.setFixedWidth(28)
+            button.setMinimumHeight(22)
+            buttons.addWidget(button)
+        self.up_button.clicked.connect(lambda: self.setValue(self._value + self._step))
+        self.down_button.clicked.connect(lambda: self.setValue(self._value - self._step))
+        layout.addLayout(buttons)
+        self._render()
+
+    def setRange(self, minimum, maximum):
+        self._min, self._max = minimum, maximum
+
+    def setSingleStep(self, step):
+        self._step = step
+
+    def setSuffix(self, suffix):
+        self._suffix = suffix
+        self._render()
+
+    def setSpecialValueText(self, text):
+        self._special = text
+        self._render()
+
+    def value(self):
+        return self._value
+
+    def setValue(self, value):
+        value = max(self._min, min(self._max, int(value)))
+        changed = value != self._value
+        self._value = value
+        self._render()
+        if changed:
+            self.valueChanged.emit(value)
+
+    def _render(self):
+        if self._value == self._min and self._special:
+            text = self._special
+        else:
+            text = f"{self._value}{self._suffix}"
+        if self.edit.text() != text:
+            self.edit.setText(text)
+
+    def _commit_text(self):
+        digits = "".join(ch for ch in self.edit.text() if ch.isdigit())
+        self.setValue(int(digits) if digits else self._min)
+        self._render()
+
+
 class PagefilePage(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -3391,27 +3468,13 @@ class PagefilePage(QWidget):
         form.setHorizontalSpacing(12)
         form.setVerticalSpacing(10)
         self.drive = QComboBox()
-        self.initial = QSpinBox()
-        self.maximum = QSpinBox()
+        self.initial = NumberSpin()
+        self.maximum = NumberSpin()
         for spin in (self.initial, self.maximum):
             spin.setRange(0, 262144)
             spin.setSingleStep(1024)
             spin.setSuffix(" MB")
             spin.setSpecialValueText("请填写")
-            # 数字输入框单独指定字体、字号与内边距：避免共享样式表时内部编辑框被裁切，
-            # 或在部分系统（关闭 ClearType / 非标准缩放）下数字糊成看不懂的笔画。
-            spin.setMinimumHeight(44)
-            spin_font = QFont("Microsoft YaHei UI", 12)
-            spin.setFont(spin_font)
-            inner = spin.lineEdit()
-            if inner is not None:
-                inner.setFont(spin_font)
-                inner.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-                inner.setStyleSheet(
-                    "QLineEdit { padding: 0px; margin: 0px; border: 0px; "
-                    "background: transparent; color: #1c2742; "
-                    "font-family: 'Microsoft YaHei UI'; font-size: 16px; font-weight: 400; }"
-                )
             spin.valueChanged.connect(self.on_values_changed)
         self.drive.currentIndexChanged.connect(self.on_drive_changed)
         form.addWidget(QLabel("设置盘符"), 0, 0)

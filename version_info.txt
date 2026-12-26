@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 8, 2, 0),
-    prodvers=(1, 8, 2, 0),
+    filevers=(1, 8, 3, 0),
+    prodvers=(1, 8, 3, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -16,12 +16,12 @@ VSVersionInfo(
         [
           StringStruct('CompanyName', 'Vodka Deployer'),
           StringStruct('FileDescription', 'Vodka 一键安装与部署助手'),
-          StringStruct('FileVersion', '1.8.2.0'),
+          StringStruct('FileVersion', '1.8.3.0'),
           StringStruct('InternalName', 'VodkaDeployer'),
           StringStruct('LegalCopyright', 'Copyright 2026'),
           StringStruct('OriginalFilename', 'Vodka一键部署助手.exe'),
           StringStruct('ProductName', 'Vodka 一键部署助手'),
-          StringStruct('ProductVersion', '1.8.2.0')
+          StringStruct('ProductVersion', '1.8.3.0')
         ]
       )
     ]),
