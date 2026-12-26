@@ -65,7 +65,8 @@ def submit_feature_request(title: str, feature: str, scenario: str,
         response = requests.post(
             f"https://formsubmit.co/ajax/{FEATURE_REQUEST_EMAIL}",
             json=payload, timeout=30,
-            headers={"Accept": "application/json", "User-Agent": "VodkaDeployer"})
+            headers={"Accept": "application/json", "User-Agent": "VodkaDeployer",
+                     "Referer": REPO_URL, "Origin": "https://github.com"})
     except Exception as exc:
         raise RuntimeError(f"提交失败：无法连接表单服务（{exc}）。") from exc
     if response.status_code != 200:
