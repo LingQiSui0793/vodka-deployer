@@ -28,7 +28,7 @@ REPO_URL = f"https://github.com/{REPO_OWNER}/{REPO_NAME}"
 API_LATEST = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases/latest"
 EXE_NAME = "Vodka一键部署助手.exe"
 # 功能申请接收邮箱（FormSubmit 表单服务转发，首次提交需在邮箱点激活确认）
-FEATURE_REQUEST_EMAIL = "3415405592@qq.com"
+FEATURE_REQUEST_EMAIL = "a17a68c98028e6fbfde9fab408570f82"  # FormSubmit 随机别名，不暴露真实邮箱
 
 
 def feature_request_url(title: str, feature: str, scenario: str, contact: str, version: str) -> str:
