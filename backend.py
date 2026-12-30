@@ -1188,10 +1188,13 @@ def _notify_shell_icons_changed() -> None:
         pass
 
 
+_COPY_SUFFIX = r"(?:\s*\(\d+\)|\s*-\s*(?:副本|Copy)(?:\s*\(\d+\))?)?"
 _MANAGED_SHORTCUT_RE = re.compile(
-    r"^(?:VODKA|Vodka(?:\s+[A-Za-z0-9][A-Za-z0-9._-]*)*|LMB)\s+启动器(?:[\s_-]+v[^\s]+)?\.lnk$", re.I)
+    r"^(?:VODKA|Vodka(?:\s+[A-Za-z0-9][A-Za-z0-9._-]*)*|LMB)\s+启动器(?:[\s_-]+v[^\s]+)?" + _COPY_SUFFIX + r"\.lnk$", re.I)
 _DEFAULT_SHORTCUT_RE = re.compile(
-    r"^(?:vodka(?:[-_][a-z0-9][a-z0-9._-]*)?|larp)-launcher(?:\.exe)?\s*-\s*(?:快捷方式|Shortcut)\.lnk$", re.I)
+    r"^(?:vodka(?:[-_][a-z0-9][a-z0-9._-]*)?|larp)-launcher(?:\.exe)?\s*-\s*(?:快捷方式|Shortcut)" + _COPY_SUFFIX + r"\.lnk$", re.I)
+_APP_SHORTCUT_RE = re.compile(
+    r"^VODKA\s*一键部署助手(?:[\s_-]+v[^\s]+)?" + _COPY_SUFFIX + r"\.lnk$", re.I)
 _LAUNCHER_TARGET_RE = re.compile(
     r"^(?:vodka(?:[-_][a-z0-9][a-z0-9._-]*)?|larp)-launcher\.exe$", re.I)
 
@@ -1270,6 +1273,117 @@ def _cleanup_managed_launcher_shortcuts(desktop: Path, keep: Path) -> list[str]:
     return removed
 
 
+
+def _norm_path_text(value) -> str:
+    return os.path.normcase(os.path.normpath(str(value or ""))) if str(value or "").strip() else ""
+
+
+def _find_existing_shortcuts(desktop: Path, extra_dirs, matcher) -> list[Path]:
+    """在桌面和部署目标文件夹里找已有的同类快捷方式（桌面优先）。"""
+    found: list[Path] = []
+    seen_dirs = set()
+    for folder in [desktop, *(extra_dirs or ())]:
+        try:
+            folder = Path(folder)
+            key = _norm_path_text(folder)
+            if not key or key in seen_dirs or not folder.is_dir():
+                continue
+            seen_dirs.add(key)
+            entries = sorted(folder.glob("*.lnk"))
+        except Exception:
+            continue
+        for entry in entries:
+            try:
+                if matcher(entry):
+                    found.append(entry)
+            except Exception:
+                continue
+    return found
+
+
+def _ensure_shortcut(desktop: Path, desired_name: str, target: Path, working_dir: Path,
+                     description: str, icon_location: str, matcher, extra_dirs=()) -> str:
+    """快捷方式去重：桌面或目标文件夹已有同类快捷方式就不新建。
+
+    - 已有且指向正确：原样保留（不重写、不新增），只清桌面上的其它重复件。
+    - 已有但旧名/旧指向：更新这一个（桌面上的改名为当前名并刷新指向），不新增。
+    - 完全没有：才在桌面新建一个。
+    matcher(entry) 判定 .lnk 是否属于同一类（受管命名或目标对得上）。
+    """
+    desktop = Path(desktop)
+    desired = desktop / desired_name
+    existing = _find_existing_shortcuts(desktop, extra_dirs, matcher)
+    target_norm = _norm_path_text(target)
+
+    def _is_correct(entry: Path) -> bool:
+        return _norm_path_text(_shortcut_target(entry)) == target_norm
+
+    def _cleanup_duplicates(keep: Path) -> None:
+        for entry in existing:
+            if _norm_path_text(entry) == _norm_path_text(keep):
+                continue
+            if _norm_path_text(entry.parent) != _norm_path_text(desktop):
+                continue  # 只清桌面重复件，目标文件夹里的不动
+            try:
+                entry.unlink()
+            except OSError:
+                continue
+
+    # 1) 已有指向正确的：保留它，不新建、不重写
+    for entry in existing:
+        if _is_correct(entry):
+            _cleanup_duplicates(entry)
+            return str(entry)
+    # 2) 已有同类但指向旧的：更新这一个，不新增
+    if existing:
+        entry = existing[0]
+        keep = entry
+        if _norm_path_text(entry.parent) == _norm_path_text(desktop) and entry.name.lower() != desired_name.lower():
+            try:
+                if desired.exists():
+                    desired.unlink()
+                entry.rename(desired)
+                keep = desired
+            except OSError:
+                keep = entry
+        result = _save_shortcut(keep, target, working_dir, description, icon_location)
+        _cleanup_duplicates(keep)
+        _notify_shell_icons_changed()
+        return result
+    # 3) 没有才新建
+    result = _save_shortcut(desired, target, working_dir, description, icon_location)
+    _notify_shell_icons_changed()
+    return result
+
+
+def _launcher_shortcut_matcher(kind: str, launcher: Path):
+    target_norm = _norm_path_text(launcher)
+
+    def matcher(entry: Path) -> bool:
+        if _shortcut_kind(entry.name) != kind:
+            return False
+        if _MANAGED_SHORTCUT_RE.match(entry.name) or _DEFAULT_SHORTCUT_RE.match(entry.name):
+            target_name = Path(_shortcut_target(entry)).name.lower()
+            return not target_name or bool(_LAUNCHER_TARGET_RE.match(target_name))
+        # 用户自命名但正好指向这个启动器的，也算已有，不再多放一个
+        return _norm_path_text(_shortcut_target(entry)) == target_norm
+
+    return matcher
+
+
+def _app_shortcut_matcher(exe_path: Path):
+    target_norm = _norm_path_text(exe_path)
+    exe_name = exe_path.name.lower()
+
+    def matcher(entry: Path) -> bool:
+        if _APP_SHORTCUT_RE.match(entry.name):
+            target_name = Path(_shortcut_target(entry)).name.lower()
+            return not target_name or target_name == exe_name
+        return _norm_path_text(_shortcut_target(entry)) == target_norm
+
+    return matcher
+
+
 def create_desktop_shortcut(root: str | os.PathLike, name: str = "", version: str = "",
                             launcher_name: str = "") -> str:
     """在桌面创建带分支+版本的启动器快捷方式，返回 .lnk 路径，并清理旧的本软件管理快捷方式。
@@ -1291,16 +1405,13 @@ def create_desktop_shortcut(root: str | os.PathLike, name: str = "", version: st
     if not shortcut_name.lower().endswith(".lnk"):
         shortcut_name += ".lnk"
     description = shortcut_name[: -len(".lnk")]
-    shortcut_path = desktop_directory() / shortcut_name
-    # 同名先删旧 .lnk，避免残留旧目标/旧图标；新快捷方式保存成功后再清其它旧版本/旧分支的。
-    try:
-        shortcut_path.unlink(missing_ok=True)
-    except Exception:
-        pass
-    result = _save_shortcut(shortcut_path, launcher, root_path, description, f"{launcher},0")
-    _cleanup_managed_launcher_shortcuts(shortcut_path.parent, shortcut_path)
-    _notify_shell_icons_changed()
-    return result
+    # 去重：桌面或部署目标文件夹已有同类启动器快捷方式就不新建，
+    # 旧版本/旧分支的更新这一个（改名+刷新指向），没有才在桌面加一个。
+    kind = _shortcut_kind(shortcut_name)
+    return _ensure_shortcut(
+        desktop_directory(), shortcut_name, launcher, root_path, description,
+        f"{launcher},0", _launcher_shortcut_matcher(kind, launcher),
+        extra_dirs=(root_path,))
 
 
 def create_desktop_shortcut_info(root: str | os.PathLike, version: str = "",
@@ -1318,8 +1429,81 @@ def create_desktop_shortcut_info(root: str | os.PathLike, version: str = "",
             "version": clean_version, "name": Path(shortcut).name}
 
 
+def _shortcut_target_ctypes(lnk: Path) -> str:
+    """进程内用 Shell COM（IShellLinkW.GetPath）读 .lnk 目标，冻结版无 pywin32 也能读。"""
+    ole32 = ctypes.windll.ole32
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD),
+                    ("Data3", wintypes.WORD), ("Data4", ctypes.c_ubyte * 8)]
+
+    def make_guid(text: str) -> GUID:
+        value = GUID()
+        ole32.CLSIDFromString(text, ctypes.byref(value))
+        return value
+
+    ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+    ole32.CoInitializeEx.restype = ctypes.c_long
+    ole32.CoCreateInstance.argtypes = [
+        ctypes.POINTER(GUID), ctypes.c_void_p, wintypes.DWORD,
+        ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)]
+    ole32.CoCreateInstance.restype = ctypes.c_long
+    init_hr = ole32.CoInitializeEx(None, 2)
+
+    def com_call(ptr, index, argtypes, *args):
+        vtable = ctypes.cast(ctypes.cast(ptr, ctypes.POINTER(ctypes.c_void_p))[0],
+                             ctypes.POINTER(ctypes.c_void_p))
+        prototype = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *argtypes)
+        return prototype(vtable[index])(ptr, *args)
+
+    def release(ptr):
+        try:
+            com_call(ptr, 2, [])
+        except Exception:
+            pass
+
+    link = ctypes.c_void_p()
+    try:
+        clsid = make_guid("{00021401-0000-0000-C000-000000000046}")
+        iid = make_guid("{000214F9-0000-0000-C000-000000000046}")
+        if ole32.CoCreateInstance(
+                ctypes.byref(clsid), None, 1, ctypes.byref(iid), ctypes.byref(link)) >= 0:
+            persist = ctypes.c_void_p()
+            iid_persist = make_guid("{0000010B-0000-0000-C000-000000000046}")
+            try:
+                if com_call(link, 0, [ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)],
+                            ctypes.byref(iid_persist), ctypes.byref(persist)) < 0:
+                    return ""
+                # IPersistFile.Load = vtable 5
+                if com_call(persist, 5, [wintypes.LPCWSTR, wintypes.DWORD], str(lnk), 0) < 0:
+                    return ""
+            finally:
+                if persist.value:
+                    release(persist)
+            buffer = ctypes.create_unicode_buffer(1024)
+            find_data = ctypes.create_string_buffer(1024)  # WIN32_FIND_DATAW 占位
+            # IShellLinkW.GetPath = vtable 3，flags 0 = SLGP_UNCPRIORITY 外的默认路径
+            if com_call(link, 3, [wintypes.LPWSTR, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD],
+                        buffer, len(buffer), find_data, 0) < 0:
+                return ""
+            return buffer.value or ""
+        return ""
+    finally:
+        if link.value:
+            release(link)
+        if init_hr >= 0:
+            ole32.CoUninitialize()
+
+
 def _shortcut_target(lnk: Path) -> str:
     """读取 .lnk 的 TargetPath；失败返回空字符串（清理旧快捷方式时只删指向本软件的）。"""
+    if os.name == "nt":
+        try:
+            target = _shortcut_target_ctypes(lnk)
+            if target:
+                return target
+        except Exception:
+            pass
     try:
         import win32com.client  # type: ignore
         shell = win32com.client.Dispatch("WScript.Shell")
@@ -1370,13 +1554,14 @@ def create_app_shortcut(executable: str | os.PathLike, version: str = "", name: 
     if not exe_path.is_file():
         raise RuntimeError(f"找不到部署助手主程序，无法创建快捷方式：{exe_path}")
     description = f"{'VODKA 一键部署助手'} v{version}" if version else "VODKA 一键部署助手"
-    shortcut_path = desktop_directory() / name
-    if shortcut_path.suffix.lower() != ".lnk":
-        shortcut_path = shortcut_path.with_suffix(".lnk")
-    result = _save_shortcut(shortcut_path, exe_path, exe_path.parent, description, f"{exe_path},0")
-    _cleanup_old_app_shortcuts(shortcut_path.parent, shortcut_path, exe_path.name)
-    _notify_shell_icons_changed()
-    return result
+    if not name.lower().endswith(".lnk"):
+        name += ".lnk"
+    # 去重：桌面或程序所在文件夹已有部署助手快捷方式就不新建，
+    # 指向旧版 exe 的更新这一个，没有才在桌面加一个。每次打开软件不会多一个。
+    return _ensure_shortcut(
+        desktop_directory(), name, exe_path, exe_path.parent, description,
+        f"{exe_path},0", _app_shortcut_matcher(exe_path),
+        extra_dirs=(exe_path.parent,))
 
 
 def create_both_desktop_shortcuts(executable: str | os.PathLike, app_version: str = "",
