@@ -21,18 +21,20 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Callable
 
+import psutil
+
 import backend
 import vodka_layout
 
 Log = Callable[[str], object]
 Progress = Callable[[int, str], object]
 
-MENYOO_VERSION = "4.1.0"
+MENYOO_VERSION = "4.3.2"
 DLL_NAME = "MenyooDX12.dll"
 STUFF_NAME = "menyooStuff"
 CHAOS_NAME = "menyoo_chaos_pack.dll"
 PAYLOAD_NAME = f"menyoo-dx12-v{MENYOO_VERSION}-payload.zip"
-PAYLOAD_SHA256 = "a3584531c06a821284dc7c293f977601f92497fdbf0965cb64bc17d960e78732"
+PAYLOAD_SHA256 = "6786622d4e4a07c04cb1b58b0e461c1342e01f25774d701fd76c1821ab4bc906"
 PAYLOAD_FILES = 871
 PAYLOAD_BYTES = 76832625
 
@@ -90,6 +92,49 @@ def is_vodka_dir(path: str | os.PathLike | None) -> bool:
         return vodka_layout.is_vodka_dir(candidate)
     except OSError:
         return False
+
+
+def is_lmb_dir(path: str | os.PathLike | None) -> bool:
+    if not path:
+        return False
+    try:
+        return vodka_layout.is_lmb_dir(Path(path).expanduser())
+    except OSError:
+        return False
+
+
+def is_modifier_target(path: str | os.PathLike | None) -> bool:
+    """修改器可部署目标：VODKA（官方/分支）或 LMB。"""
+    return bool(path) and vodka_layout.target_kind(Path(path).expanduser()) is not None
+
+
+def validate_modifier_target(target_path: Path) -> str:
+    """校验修改器部署目标并返回类型（vodka/lmb）；不合格抛中文错误。"""
+    kind = vodka_layout.target_kind(target_path)
+    if kind is None:
+        raise RuntimeError(
+            "所选目录不是 VODKA 目录，也不是 LMB 目录"
+            "（VODKA 需主程序与启动器成对，如 vodka.exe + vodka-launcher.exe；"
+            f"LMB 需 larp-launcher.exe 与 lmb.toml 或 tools\\larp_runtime.dll）：{target_path}")
+    if kind == "lmb" and not vodka_layout.lmb_ready(target_path):
+        raise RuntimeError(f"{vodka_layout.LMB_NOT_READY}：{target_path}")
+    return kind
+
+
+_GAME_PROCESS_NAMES = {"vodka.exe", "larp.exe"}
+
+
+def _assert_game_closed() -> None:
+    running = []
+    for process in psutil.process_iter(["name"]):
+        try:
+            name = (process.info.get("name") or "").lower()
+            if name in _GAME_PROCESS_NAMES or vodka_layout.is_vodka_program_name(name):
+                running.append(name)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    if running:
+        raise RuntimeError("检测到游戏正在运行。请先完全退出游戏后再部署 Menyoo，以免文件被占用。")
 
 
 def _shortcut_vodka_dirs() -> list[str]:
@@ -192,6 +237,67 @@ def detect_vodka_dir() -> str | None:
     return _find_vodka_on_other_drives()
 
 
+def _shortcut_lmb_dirs() -> list[str]:
+    """读取桌面与开始菜单里指向 larp-launcher.exe 的快捷方式，返回有效的 LMB 目录。"""
+    found: list[str] = []
+    try:
+        import win32com.client  # type: ignore
+    except Exception:
+        return found
+    home = Path.home()
+    appdata = os.environ.get("APPDATA", "")
+    program_data = os.environ.get("ProgramData", "")
+    roots = [
+        home / "Desktop",
+        Path(os.environ.get("PUBLIC", r"C:\Users\Public")) / "Desktop",
+        Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" if appdata else None,
+        Path(program_data) / "Microsoft" / "Windows" / "Start Menu" / "Programs" if program_data else None,
+    ]
+    try:
+        shell = win32com.client.Dispatch("WScript.Shell")
+    except Exception:
+        return found
+    seen = set()
+    for root in roots:
+        if root is None or not root.is_dir():
+            continue
+        for current, dirs, files in os.walk(root, followlinks=False):
+            dirs[:] = [name for name in dirs if not name.startswith(".")]
+            for filename in files:
+                if not filename.lower().endswith(".lnk"):
+                    continue
+                if not any(token in filename.lower() for token in ("lmb", "larp")):
+                    continue
+                link = Path(current) / filename
+                key = str(link).lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                try:
+                    target = str(shell.CreateShortcut(str(link)).TargetPath or "")
+                except Exception:
+                    continue
+                if Path(target).name.lower() != vodka_layout.LMB_LAUNCHER:
+                    continue
+                folder = Path(target).parent
+                if is_lmb_dir(folder):
+                    resolved = str(folder.resolve())
+                    if resolved not in found:
+                        found.append(resolved)
+    return found
+
+
+def detect_modifier_dir() -> str | None:
+    """定位修改器部署目标：优先 VODKA（配置/快捷方式/其他盘），找不到再找 LMB 快捷方式。"""
+    found = detect_vodka_dir()
+    if found:
+        return found
+    for folder in _shortcut_lmb_dirs():
+        if is_lmb_dir(folder):
+            return folder
+    return None
+
+
 # --------------------------------------------------------------------------- 部署
 
 def sha256_file(path: str | os.PathLike, chunk_size: int = 1024 * 1024) -> str:
@@ -227,7 +333,9 @@ def _build_plan(archive: zipfile.ZipFile, mode: str, with_chaos: bool) -> tuple[
     files: list[tuple[str, str]] = [(DLL_NAME, dll_entry)]
     dirs: list[str] = []
     prefix = STUFF_NAME + "/"
-    stuff_entries = [name for name in names if name.startswith(prefix)]
+    # plugins.log 是打包机上跑出来的残留日志（含打包者本机路径），不部署到用户机器
+    stuff_entries = [name for name in names
+                     if name.startswith(prefix) and name.lower() != f"{STUFF_NAME}/plugins.log".lower()]
     if not stuff_entries:
         raise RuntimeError("内置 Menyoo 载荷不完整：缺少 menyooStuff。")
     for name in stuff_entries:
@@ -269,10 +377,15 @@ def read_open_key(mods_dir: str | os.PathLike) -> str:
     return format_open_key(match.group(1)) if match else "F4"
 
 
+def modifier_dir(target: str | os.PathLike) -> Path:
+    """修改器落位目录：LMB 根目录 plugins\\，VODKA mods\\。"""
+    return Path(target) / vodka_layout.modifier_dir_name(target)
+
+
 def is_installed(target: str | os.PathLike | None) -> bool:
     if not target:
         return False
-    mods = Path(target) / "mods"
+    mods = modifier_dir(target)
     return (mods / DLL_NAME).is_file() and (mods / STUFF_NAME).is_dir()
 
 
@@ -280,7 +393,7 @@ def installed_version(target: str | os.PathLike | None) -> str:
     """读取已部署 Menyoo 的版本（mods\\menyooStuff\\version.txt），没有则返回空串。"""
     if not target:
         return ""
-    version_file = Path(target) / "mods" / STUFF_NAME / "version.txt"
+    version_file = modifier_dir(target) / STUFF_NAME / "version.txt"
     try:
         text = version_file.read_text(encoding="utf-8-sig", errors="replace").strip()
     except OSError:
@@ -297,9 +410,9 @@ def deploy(target: str | os.PathLike, mode: str = DEFAULT_MODE, with_chaos: bool
         raise ValueError(f"不支持的 Menyoo 安装模式：{mode}")
     target_path = Path(target).expanduser().resolve()
     if not target_path.is_dir():
-        raise RuntimeError(f"VODKA 目录不存在：{target_path}")
-    if not is_vodka_dir(target_path):
-        raise RuntimeError(f"所选目录不是 VODKA 目录（缺少主程序与启动器，如 vodka.exe + vodka-launcher.exe 或 vodka-continued.exe + vodka-continued-launcher.exe）：{target_path}")
+        raise RuntimeError(f"目标目录不存在：{target_path}")
+    kind = validate_modifier_target(target_path)
+    _assert_game_closed()
 
     custom_package = package is not None
     package_path = Path(package).expanduser() if custom_package else payload_package()
@@ -316,13 +429,15 @@ def deploy(target: str | os.PathLike, mode: str = DEFAULT_MODE, with_chaos: bool
         if actual_sha.lower() != PAYLOAD_SHA256:
             raise RuntimeError("内置 Menyoo 载荷校验失败，请重新获取完整软件。")
 
-    mods_dir = target_path / "mods"
+    mods_dir = modifier_dir(target_path)
     if mods_dir.exists() and not mods_dir.is_dir():
-        raise RuntimeError(f"mods 已存在但不是文件夹：{mods_dir}")
+        raise RuntimeError(f"{mods_dir.name} 已存在但不是文件夹：{mods_dir}")
     if mods_dir.is_dir() and backend._is_link_or_junction(mods_dir):
-        raise RuntimeError(f"mods 目录是链接或联接点，已停止写入：{mods_dir}")
+        raise RuntimeError(f"{mods_dir.name} 目录是链接或联接点，已停止写入：{mods_dir}")
 
     branch = vodka_layout.branch_display(target_path)
+    if kind == "lmb":
+        log(vodka_layout.LMB_COMPAT_WARNING)
     log(f"开始部署 Menyoo DX12 v{deploy_version}（{mode_label(mode)}）到 {branch}：{mods_dir}")
     if with_chaos:
         log("已附带可选 Chaos & Fun Pack 混沌插件。")
@@ -366,7 +481,7 @@ def deploy(target: str | os.PathLike, mode: str = DEFAULT_MODE, with_chaos: bool
             log("已经是最新，不需要改动任何文件。")
             return {
                 "status": "latest", "root": str(target_path), "mods": str(mods_dir),
-                "branch": branch, "branch_tag": vodka_layout.branch_tag(target_path),
+                "branch": branch, "branch_tag": vodka_layout.branch_tag(target_path), "target_kind": kind,
                 "mode": mode, "mode_label": mode_label(mode), "with_chaos": bool(with_chaos),
                 "total": total, "new": 0, "overwritten": 0, "skipped": same,
                 "backed_up": 0, "backup": "", "open_key": open_key, "version": deploy_version,
@@ -374,16 +489,16 @@ def deploy(target: str | os.PathLike, mode: str = DEFAULT_MODE, with_chaos: bool
 
         if not mods_dir.exists():
             mods_dir.mkdir(parents=True, exist_ok=True)
-            log("mods 目录不存在，已新建")
+            log(f"{mods_dir.name} 目录不存在，已新建")
         for rel_dir in dirs:
             mods_dir.joinpath(*_rel_parts(rel_dir)).mkdir(parents=True, exist_ok=True)
 
         # 被覆盖的旧文件先搬到备份目录，不直接删除
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        backup = target_path / f"mods.bak-menyoo-{stamp}"
+        backup = target_path / f"{mods_dir.name}.bak-menyoo-{stamp}"
         suffix = 1
         while backup.exists():
-            backup = target_path / f"mods.bak-menyoo-{stamp}-{suffix}"
+            backup = target_path / f"{mods_dir.name}.bak-menyoo-{stamp}-{suffix}"
             suffix += 1
         backed = 0
         if overwrite_count:
@@ -426,7 +541,7 @@ def deploy(target: str | os.PathLike, mode: str = DEFAULT_MODE, with_chaos: bool
     log(f"校验通过：SHA256 全部一致，共 {total} 个文件。")
     return {
         "status": "installed", "root": str(target_path), "mods": str(mods_dir),
-        "branch": branch, "branch_tag": vodka_layout.branch_tag(target_path),
+        "branch": branch, "branch_tag": vodka_layout.branch_tag(target_path), "target_kind": kind,
         "mode": mode, "mode_label": mode_label(mode), "with_chaos": bool(with_chaos),
         "total": total, "new": new_count, "overwritten": overwrite_count, "skipped": same,
         "backed_up": backed, "backup": str(backup) if backed else "",

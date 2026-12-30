@@ -34,10 +34,10 @@ Progress = Callable[[int, str], object]
 SUPPORTED_SUFFIXES = (".zip", ".7z", ".rar", ".oiv")
 MODES = {
     "auto": "自动判断（推荐）",
-    "root": "VODKA 根目录（保持压缩包内结构）",
+    "root": "安装根目录（保持压缩包内结构）",
     "mods": "mods\\<压缩包名>\\ 专用文件夹",
 }
-PROTECTED_ROOT_NAMES = {"vodka.exe", "vodka-launcher.exe"}
+PROTECTED_ROOT_NAMES = {"vodka.exe", "vodka-launcher.exe", "larp.exe", "larp-launcher.exe"}
 
 
 def _is_protected_name(name: str) -> bool:
@@ -241,14 +241,15 @@ def deploy(package: str | os.PathLike, target: str | os.PathLike, mode: str = "a
     _looks_valid(package_path)
     if mode not in MODES:
         mode = "auto"
-    if not menyoo.is_vodka_dir(target):
-        raise RuntimeError("目标不是 VODKA 目录（缺少主程序与启动器，如 vodka.exe + vodka-launcher.exe 或第三方分支对应文件）。")
     root = Path(target).expanduser().resolve()
+    kind = menyoo.validate_modifier_target(root)
     _assert_game_closed()
     if progress:
         progress(3, "正在解压修改器压缩包")
 
     branch = vodka_layout.branch_display(root)
+    if kind == "lmb":
+        log(vodka_layout.LMB_COMPAT_WARNING)
     log(f"目标分支：{branch}（{vodka_layout.branch_tag(root)}）")
     result_base = {
         "modifier": "custom",
@@ -258,7 +259,7 @@ def deploy(package: str | os.PathLike, target: str | os.PathLike, mode: str = "a
         "mode_label": MODES[mode],
         "root": str(root),
         "branch": branch,
-        "branch_tag": vodka_layout.branch_tag(root),
+        "branch_tag": vodka_layout.branch_tag(root), "target_kind": kind,
     }
     with tempfile.TemporaryDirectory(prefix="vodka-custom-") as temporary:
         staging = Path(temporary) / "extract"
@@ -288,13 +289,13 @@ def deploy(package: str | os.PathLike, target: str | os.PathLike, mode: str = "a
             placement = "OpenIV .oiv 包（按 assembly.xml 目标路径落盘）"
             pairs = oiv_pairs
         elif mode == "root":
-            placement = "VODKA 根目录（保持压缩包内结构）"
+            placement = "安装根目录（保持压缩包内结构）"
             pairs = [(rel, rel) for rel in rels]
         elif has_top_mods and mode in ("auto", "mods"):
             placement = "压缩包原结构（mods 文件夹 → VODKA\\mods，根目录文件 → VODKA）"
             pairs = [(rel, rel) for rel in rels]
         elif marker_dirs and mode == "auto":
-            placement = (f"压缩包原结构（{'/'.join(marker_dirs)} 文件夹 → VODKA 根目录对应位置）")
+            placement = (f"压缩包原结构（{'/'.join(marker_dirs)} 文件夹 → 安装根目录对应位置）")
             pairs = [(rel, rel) for rel in rels]
         elif has_loose_asi and mode == "auto":
             placement = "mods\\ 根目录（散装 .asi 插件）"

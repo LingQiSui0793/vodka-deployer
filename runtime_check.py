@@ -264,9 +264,64 @@ def _system_items(root: Path) -> list[dict]:
     return items
 
 
+def _lmb_items(root: Path) -> list[dict]:
+    items = []
+    for relative in vodka_layout.LMB_KEY_FILES:
+        path = root / relative
+        ok = path.is_file()
+        items.append(_item(relative, True, "ok" if ok else "missing",
+                           "LMB 关键文件存在" if ok else f"LMB 关键文件缺失：{relative}",
+                           str(path), key=f"lmb:{relative}", fix="lmb_files"))
+    ready = vodka_layout.lmb_ready(root)
+    items.append(_item("larp.exe（Prepare 生成）", False, "ok" if ready else "skipped",
+                       "已完成首次 Prepare to Play" if ready
+                       else "还没完成首次准备（Prepare to Play）：打开 LMB 启动器完成准备后生成，部署修改器前必须先准备",
+                       str(root / "larp.exe"), key="lmb_ready"))
+    items.append(_item("lmb.toml（Prepare 生成）", False,
+                       "ok" if (root / "lmb.toml").is_file() else "skipped",
+                       "偏好配置已生成" if (root / "lmb.toml").is_file() else "未生成（首次 Prepare 后生成）",
+                       str(root / "lmb.toml"), key="lmb_toml"))
+    for name in ("DLSS / MFG / Neural Rendering 等 VODKA 专属运行库",
+                 "VC++ / WebView2（VODKA 启动器组件）"):
+        items.append(_item(name, False, "skipped",
+                           "不适用：LMB 不需要也不能安装 VODKA 专属运行库",
+                           "", key="not_applicable"))
+    return items
+
+
+def _check_lmb(root_path: Path) -> dict:
+    branch = vodka_layout.branch_display(root_path)
+    items = _lmb_items(root_path)
+    missing = [i["name"] for i in items if i["status"] == "missing"]
+    required = [i for i in items if i["required"]]
+    required_ok = sum(i["status"] == "ok" for i in required)
+    passed = required_ok == len(required)
+    ready = vodka_layout.lmb_ready(root_path)
+    summary = (f"[{branch}] 关键文件齐全（{required_ok}/{len(required)}）"
+               + ("，已完成 Prepare。" if ready else "，但还没完成首次 Prepare to Play。")
+               if passed else
+               f"[{branch}] 关键文件缺失（{required_ok}/{len(required)}）：{'、'.join(missing)}")
+    lines = ["LMB 完整性检查报告", "=" * 36, f"安装目录：{root_path}",
+             f"识别的分支：{branch}（LMB）", f"结果：{summary}", "", "详细项目："]
+    status_names = {"ok": "正常", "missing": "缺失", "mismatch": "校验不符", "skipped": "跳过/不适用"}
+    for item in items:
+        lines.append(f"[{status_names[item['status']]}] [{'必需' if item['required'] else '可选'}] {item['name']}")
+        lines.append(f"  {item['details']}")
+        if item["path"]:
+            lines.append(f"  路径：{item['path']}")
+    return {"root": str(root_path), "branch": branch, "branch_tag": "LMB", "kind": "lmb",
+            "ready": ready, "items": items, "missing": missing, "mismatches": [],
+            "passed": passed, "required_total": len(required), "required_ok": required_ok,
+            "manifest_required_total": len(required), "manifest_required_ok": required_ok,
+            "manifest_passed": passed, "manifest_all_passed": passed,
+            "summary": summary, "text": "\n".join(lines)}
+
+
 def check_runtimes(root: str | os.PathLike, include_optional: bool = False) -> dict:
     """检查脚本声明的每个文件（包括许可证）及 VODKA 所需系统组件。兼容官方与第三方分支。"""
     root_path = Path(root).expanduser().resolve()
+    if vodka_layout.is_lmb_dir(root_path):
+        return _check_lmb(root_path)
     script = root_path / "scripts" / "get-runtimes.ps1"
     if not script.is_file():
         raise RuntimeError(
@@ -304,6 +359,38 @@ def check_runtimes(root: str | os.PathLike, include_optional: bool = False) -> d
                                    f"SHA256 不匹配：实际 {actual}，应为 {file_info['sha256']}", str(path), key=key, fix="vodka_files"))
             else:
                 items.append(_item(name, required, "ok", "文件存在且 SHA256 校验通过", str(path), key=key, fix="vodka_files"))
+    # DLSS 5 Neural Rendering 不在 get-runtimes.ps1 清单里（启动器单独管理），
+    # 这里补查两个后端文件：RTX 50 签名版与 RTX 20/30/40 兼容版。
+    for label, folder, expected in (
+        ("DLSS 5 Neural Rendering 310.9.16 (RTX 50, NVIDIA-signed)", "dlss",
+         "2BC19BC09A7B89DD44F73E2AC0108FCC586E2154BDD0830F242F4F040E28789F"),
+        ("DLSS 5 Neural Rendering 310.9.16 (RTX 20/30/40 兼容版)", "dlss-nr-compat",
+         "CDFA6C1EC784867182164C7836F324F087B5C9F374D0C9FE46F54999FEABF3ED"),
+    ):
+        relative = f"{folder}/nvngx_dlssnr.dll"
+        path = root_path / folder / "nvngx_dlssnr.dll"
+        name = f"{label} — {relative}"
+        key = f"file:DLSSNR:{relative}"
+        if not include_optional:
+            items.append(_item(name, False, "skipped", "可选组件，未纳入本次检查",
+                               str(path), key=key, fix="vodka_files"))
+        elif not path.is_file():
+            items.append(_item(name, False, "missing", "文件缺失", str(path),
+                               key=key, fix="vodka_files"))
+        else:
+            try:
+                actual = _sha256(path)
+            except OSError as exc:
+                actual = ""
+                items.append(_item(name, False, "missing", f"无法读取文件：{exc}",
+                                   str(path), key=key, fix="vodka_files"))
+            if actual == expected:
+                items.append(_item(name, False, "ok", "文件存在且 SHA256 校验通过",
+                                   str(path), key=key, fix="vodka_files"))
+            elif actual:
+                items.append(_item(name, False, "mismatch",
+                                   f"SHA256 不匹配：实际 {actual}，应为 {expected}",
+                                   str(path), key=key, fix="vodka_files"))
     manifest_required_items = [item for item in items if item["required"]]
     manifest_required_ok = sum(item["status"] == "ok" for item in manifest_required_items)
     items.extend(_system_items(root_path))
@@ -354,6 +441,9 @@ def check_runtimes(root: str | os.PathLike, include_optional: bool = False) -> d
         "manifest_required_total": len(manifest_required_items),
         "manifest_required_ok": manifest_required_ok,
         "manifest_passed": bool(manifest_required_items) and manifest_required_ok == len(manifest_required_items),
+        "manifest_all_passed": bool(items) and all(
+            item["status"] == "ok" for item in items if item.get("fix") == "vodka_files"
+        ) if include_optional else bool(manifest_required_items) and manifest_required_ok == len(manifest_required_items),
         "summary": summary,
         "text": "\n".join(lines),
     }
@@ -391,18 +481,18 @@ def locate_vodka_root(packages: list[str] | tuple[str, ...] = (), detected: str 
         tried.append(key)
         root = vodka_layout.resolve_install_root(package_folder)
         if root is not None:
-            return str(root), f"最新全量包所在文件夹里已解压的 VODKA 目录：{package_folder}"
+            return str(root), f"最新全量包所在文件夹里已解压的 {vodka_layout.branch_display(root)} 目录：{package_folder}"
     if detected:
         candidate = Path(detected).expanduser()
-        if candidate.is_dir() and vodka_layout.is_vodka_dir(candidate):
-            return str(candidate.resolve()), "启动器配置 / 快捷方式 / 非系统盘定位到的已安装 VODKA 目录"
+        if candidate.is_dir() and vodka_layout.is_install_dir(candidate):
+            return str(candidate.resolve()), "启动器配置 / 快捷方式 / 非系统盘定位到的已安装目录"
     if current:
         candidate = Path(current).expanduser()
-        if candidate.is_dir() and vodka_layout.is_vodka_dir(candidate):
-            return str(candidate.resolve()), "沿用当前填写的 VODKA 目录"
+        if candidate.is_dir() and vodka_layout.is_install_dir(candidate):
+            return str(candidate.resolve()), "沿用当前填写的目录"
     if packages:
-        return None, "已找到全量包，但尚未解压出 VODKA 目录（请先运行一键部署/解压）"
-    return None, "所有磁盘未找到 VODKA 全量包或已安装目录"
+        return None, "已找到全量包，但尚未解压出 VODKA / LMB 目录（请先运行一键部署/解压）"
+    return None, "所有磁盘未找到 VODKA / LMB 全量包或已安装目录"
 
 
 # --------------------------------------------------------------------------- 一键修复
@@ -422,8 +512,8 @@ REDIST = {
     },
     "webview2": {
         "label": "Microsoft Edge WebView2 Runtime",
-        "url": "https://go.microsoft.com/fwlink/p/?LinkId=2124703",
-        "file": "MicrosoftEdgeWebview2Setup.exe",
+        "url": "https://go.microsoft.com/fwlink/?linkid=2124701",
+        "file": "MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
         "args": ["/silent", "/install"],
     },
 }
@@ -504,6 +594,11 @@ def _ensure_redistributable(key: str, download_dir: str | os.PathLike | None, lo
         Path(os.environ.get("LOCALAPPDATA") or os.environ.get("TEMP") or ".") / "VodkaDeployer" / "redist"
     )
     target = folder / info["file"]
+    import sys
+    bundled = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets" / "redist" / info["file"]
+    if bundled.is_file() and _is_microsoft_signed(bundled):
+        log(f"{info['label']} 使用内置离线安装包（Microsoft 数字签名有效），无需联网。")
+        return bundled
     if target.is_file() and _is_microsoft_signed(target):
         log(f"{info['label']} 官方安装包已缓存且数字签名有效：{target}")
         return target
@@ -528,6 +623,8 @@ def _default_run_installer(executable: Path, args: list[str]) -> int:
 def _manual_hint(item: dict) -> str:
     fix = item.get("fix") or ""
     key = item.get("key") or ""
+    if fix == "lmb_files":
+        return "LMB 关键文件缺失：请到“VODKA 更新”页用 LMB 全量包覆盖更新补齐，或重新一键部署 LMB；不要装 VODKA 运行库（不适用）。"
     if fix == "vodka_files":
         return "请联网后重试一键修复；或打开“总览与部署”重新解压/覆盖更新全量包补齐，再点“开始检查”。"
     if fix in REDIST:
@@ -547,7 +644,7 @@ def build_repair_report(before: dict, after: dict, fixed: list[dict], remaining:
     required_remaining = [item for item in remaining if item.get("required")]
     optional_remaining = [item for item in remaining if not item.get("required")]
     lines = [
-        "VODKA 运行库一键修复报告",
+        "运行库一键修复报告",
         "=" * 36,
         f"时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
         f"安装目录：{root}",
@@ -608,7 +705,7 @@ def repair_runtimes(root: str | os.PathLike, include_optional: bool = False,
 
     root_path = Path(root).expanduser().resolve()
     if not root_path.is_dir():
-        raise RuntimeError(f"VODKA 目录不存在：{root_path}")
+        raise RuntimeError(f"目录不存在：{root_path}")
     emit(f"开始一键修复运行库：{root_path}")
     report_progress(2, "检查当前运行库状态")
     before = check_runtimes(root_path, include_optional)
@@ -626,6 +723,10 @@ def repair_runtimes(root: str | os.PathLike, include_optional: bool = False,
             "actions": [], "notes": [], "text": text, "passed": before["passed"],
         }
 
+    if before.get("kind") == "lmb":
+        notes.append("LMB 不适用 VODKA 内置离线运行库与 VC++/WebView2 自动安装；"
+                     "关键文件缺失请用 LMB 全量包覆盖更新或重新部署补齐。")
+        emit(notes[-1])
     # 第一步：VODKA 目录里的运行库文件
     vodka_bad = [item for item in bad_items if item.get("fix") == "vodka_files"]
     if vodka_bad:

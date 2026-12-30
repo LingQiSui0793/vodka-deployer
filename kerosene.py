@@ -30,14 +30,14 @@ import vodka_layout
 Log = Callable[[str], object]
 Progress = Callable[[int, str], object]
 
-KEROSENE_VERSION = "0.14.5-alpha"
+KEROSENE_VERSION = "0.15.0-alpha"
 LOADER_NAME = "xinput1_4.dll"
 VICEHOOK_NAME = "ViceHook.dll"
 ASI_NAME = "Kerosene.asi"
 DATA_NAME = "Kerosene"
 BACKUP_ROOT = "Kerosene-backup"
 PAYLOAD_NAME = f"kerosene-{KEROSENE_VERSION}-payload.zip"
-PAYLOAD_SHA256 = "18410a4b200830595a6dcded5a8e80d479f517ac1045bbba176f2d31d82e6919"
+PAYLOAD_SHA256 = "d1196d83420b6b9cc81e5c2d7dbe44cdcf7a01e148486f1331b8151168b818e2"
 PAYLOAD_FILES = 250          # 245 个安装文件 + 5 个许可证文本
 PAYLOAD_BYTES = 10440238
 MENU_KEY = "F4"
@@ -72,22 +72,35 @@ def payload_info() -> dict:
 
 # --------------------------------------------------------------------------- 状态检查
 
+def modifier_dir(target: str | os.PathLike) -> Path:
+    """修改器落位目录：LMB 根目录 plugins\\（ViceHook 桥在根目录），VODKA mods\\。"""
+    return Path(target) / vodka_layout.modifier_dir_name(target)
+
+
+def _vicehook_path(root: Path) -> Path:
+    """ViceHook.dll 位置：LMB 根目录（桥绑定），VODKA mods\\。"""
+    if vodka_layout.target_kind(root) == "lmb":
+        return root / VICEHOOK_NAME
+    return root / "mods" / VICEHOOK_NAME
+
+
 def is_installed(target: str | os.PathLike | None) -> bool:
     if not target:
         return False
     root = Path(target)
+    mods = modifier_dir(root)
     return (
         (root / LOADER_NAME).is_file()
-        and (root / "mods" / VICEHOOK_NAME).is_file()
-        and (root / "mods" / ASI_NAME).is_file()
-        and (root / "mods" / DATA_NAME).is_dir()
+        and _vicehook_path(root).is_file()
+        and (mods / ASI_NAME).is_file()
+        and (mods / DATA_NAME).is_dir()
     )
 
 
 def installed_version(target: str | os.PathLike | None) -> str:
     if not target:
         return ""
-    version_file = Path(target) / "mods" / DATA_NAME / "version.txt"
+    version_file = modifier_dir(target) / DATA_NAME / "version.txt"
     try:
         text = version_file.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
@@ -97,28 +110,46 @@ def installed_version(target: str | os.PathLike | None) -> str:
 
 
 def _stray_moves(target: Path) -> list[tuple[Path, str]]:
-    """放错位置或重复的 Kerosene 文件：部署时移到备份目录。"""
+    """放错位置或重复的 Kerosene 文件：部署时移到备份目录。
+
+    LMB 正确层是根 plugins\\ + 根 ViceHook.dll；旧版误装的根 mods\\、
+    bin\\plugins\\ 都算错位。VODKA 正确层是 mods\\。
+    """
     moves: list[tuple[Path, str]] = []
-    for rel in (ASI_NAME, VICEHOOK_NAME, f"bin/{ASI_NAME}", f"bin/{VICEHOOK_NAME}"):
+    kind = vodka_layout.target_kind(target)
+    if kind == "lmb":
+        rels = (ASI_NAME, f"bin/{ASI_NAME}", f"bin/{VICEHOOK_NAME}",
+                f"bin/plugins/{ASI_NAME}", f"bin/plugins/{VICEHOOK_NAME}",
+                f"mods/{ASI_NAME}", f"mods/{VICEHOOK_NAME}")
+    else:
+        rels = (ASI_NAME, VICEHOOK_NAME, f"bin/{ASI_NAME}", f"bin/{VICEHOOK_NAME}")
+    for rel in rels:
         path = target.joinpath(*rel.split("/"))
         if path.is_file():
             moves.append((path, "放错位置的 Kerosene 文件"))
-    nested = target / "mods" / "mods"
+    if kind == "lmb":
+        old_data = target / "mods" / DATA_NAME
+        if old_data.is_dir():
+            moves.append((old_data, "旧版误装到 mods\\ 的 Kerosene 数据目录"))
+    nested = modifier_dir(target) / modifier_dir(target).name
     if (nested / ASI_NAME).is_file():
-        moves.append((nested, "mods\\mods 里的重复副本"))
+        moves.append((nested, f"{modifier_dir(target).name}\\{modifier_dir(target).name} 里的重复副本"))
     return moves
 
 
 def inspect_target(target: str | os.PathLike | None, package: str | os.PathLike | None = None) -> dict:
     """只读检查目标 VODKA 目录的 Kerosene / Menyoo / 加载器状态。"""
     result = {
-        "vodka_dir": False, "installed": False, "version": "", "loader_present": False,
+        "vodka_dir": False, "target_kind": None, "lmb_ready": False,
+        "installed": False, "version": "", "loader_present": False,
         "loader_foreign": False, "menyoo_installed": False, "stray": [],
     }
-    if not target or not menyoo.is_vodka_dir(target):
+    if not target or not menyoo.is_modifier_target(target):
         return result
     root = Path(target).expanduser().resolve()
-    result["vodka_dir"] = True
+    result["vodka_dir"] = menyoo.is_vodka_dir(target)
+    result["target_kind"] = vodka_layout.target_kind(root)
+    result["lmb_ready"] = vodka_layout.lmb_ready(root)
     result["installed"] = is_installed(root)
     result["version"] = installed_version(root)
     loader = root / LOADER_NAME
@@ -132,9 +163,9 @@ def inspect_target(target: str | os.PathLike | None, package: str | os.PathLike 
                     same = menyoo.sha256_file(loader) == _sha256_entry(archive, LOADER_NAME)
         except (OSError, KeyError, zipfile.BadZipFile):
             same = False
-        own_markers = (root / "mods" / "ViceHookLoader.log").is_file() or (root / "mods" / VICEHOOK_NAME).is_file()
+        own_markers = (modifier_dir(root) / "ViceHookLoader.log").is_file() or _vicehook_path(root).is_file()
         result["loader_foreign"] = (not same) and (not own_markers)
-    result["menyoo_installed"] = (root / "mods" / menyoo.DLL_NAME).is_file() and (root / "mods" / menyoo.STUFF_NAME).is_dir()
+    result["menyoo_installed"] = menyoo.is_installed(root)
     result["stray"] = [path.relative_to(root).as_posix() for path, _ in _stray_moves(root)]
     return result
 
@@ -155,27 +186,44 @@ def _rel_parts(rel: str) -> tuple[str, ...]:
     return PurePosixPath(rel).parts
 
 
-def _build_plan(archive: zipfile.ZipFile) -> tuple[list[tuple[str, str]], list[str]]:
-    """返回 (文件清单[(相对 VODKA 根目录的路径, 载荷条目名)], 目录清单)。"""
+def _build_plan(archive: zipfile.ZipFile, kind: str = "vodka") -> tuple[list[tuple[str, str]], list[str]]:
+    """返回 (文件清单[(相对目标根目录的路径, 载荷条目名)], 目录清单)。
+
+    载荷按 VODKA 布局打包（mods\\...）。LMB 重映射到实锤的正确层：
+    mods/Kerosene.asi -> plugins/Kerosene.asi，mods/Kerosene/ -> plugins/Kerosene/，
+    mods/ViceHook.dll -> 根目录 ViceHook.dll（ViceHook 桥绑定），
+    xinput1_4.dll 两边都在根目录。
+    """
     names = set(archive.namelist())
     required = (LOADER_NAME, f"mods/{VICEHOOK_NAME}", f"mods/{ASI_NAME}")
     for name in required:
         if name not in names:
             raise RuntimeError(f"内置 Kerosene 载荷不完整：缺少 {name}。")
-    files: list[tuple[str, str]] = [(name, name) for name in required]
-    dirs: list[str] = ["mods"]
+
+    def remap(rel: str) -> str:
+        if kind != "lmb":
+            return rel
+        if rel == f"mods/{VICEHOOK_NAME}":
+            return VICEHOOK_NAME
+        if rel.startswith("mods/"):
+            return "plugins/" + rel[len("mods/"):]
+        return rel
+
+    files: list[tuple[str, str]] = [(remap(name), name) for name in required]
+    dirs: list[str] = ["plugins" if kind == "lmb" else "mods"]
     prefix = f"mods/{DATA_NAME}/"
     data_entries = [name for name in names if name.startswith(prefix)]
     if not data_entries:
         raise RuntimeError("内置 Kerosene 载荷不完整：缺少 mods\\Kerosene 数据目录。")
     for name in data_entries:
         if name.endswith("/"):
-            rel = name.rstrip("/")
+            rel = remap(name.rstrip("/"))
             _rel_parts(rel)
             dirs.append(rel)
         else:
-            _rel_parts(name)
-            files.append((name, name))
+            rel = remap(name)
+            _rel_parts(rel)
+            files.append((rel, name))
     files.sort(key=lambda item: item[0].lower())
     dirs = sorted(set(dirs), key=str.lower)
     return files, dirs
@@ -194,7 +242,7 @@ def _assert_game_closed() -> None:
         raise RuntimeError("检测到 VODKA 正在运行。请先完全退出游戏后再部署 Kerosene，以免 xinput1_4.dll 被占用。")
 
 
-def _remember_install(root: Path) -> None:
+def _remember_install(root: Path, kind: str = "vodka") -> None:
     """按官方安装器约定写入 %LOCALAPPDATA%\\Kerosene，方便 update.bat 找到这份安装。"""
     base = os.environ.get("LOCALAPPDATA")
     if not base:
@@ -203,7 +251,7 @@ def _remember_install(root: Path) -> None:
         folder = Path(base) / "Kerosene"
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "installer-vodka-folder.txt").write_text(f'"{root}"\n', encoding="utf-8")
-        mods = root / "mods"
+        mods = modifier_dir(root)
         installs = folder / "installs.txt"
         kept: list[str] = []
         if installs.is_file():
@@ -211,7 +259,8 @@ def _remember_install(root: Path) -> None:
                 parts = line.split("|")
                 if line.strip() and len(parts) == 4 and parts[3] != str(mods):
                     kept.append(line)
-        kept.append(f"Vodka|larp|{root}|{mods}")
+        label = "LMB" if kind == "lmb" else "Vodka"
+        kept.append(f"{label}|larp|{root}|{mods}")
         installs.write_text("\n".join(kept) + "\n", encoding="utf-8")
     except OSError:
         pass
@@ -223,9 +272,8 @@ def deploy(target: str | os.PathLike, log: Log = print, progress: Progress | Non
     deploy_version = str(version or KEROSENE_VERSION)
     target_path = Path(target).expanduser().resolve()
     if not target_path.is_dir():
-        raise RuntimeError(f"VODKA 目录不存在：{target_path}")
-    if not menyoo.is_vodka_dir(target_path):
-        raise RuntimeError(f"所选目录不是 VODKA 目录（缺少主程序与启动器，如 vodka.exe + vodka-launcher.exe 或第三方分支对应文件）：{target_path}")
+        raise RuntimeError(f"目标目录不存在：{target_path}")
+    kind = menyoo.validate_modifier_target(target_path)
 
     custom_package = package is not None
     package_path = Path(package).expanduser() if custom_package else payload_package()
@@ -241,21 +289,23 @@ def deploy(target: str | os.PathLike, log: Log = print, progress: Progress | Non
         raise RuntimeError("内置 Kerosene 载荷校验失败，请重新获取完整软件。")
     _assert_game_closed()
 
-    mods_dir = target_path / "mods"
+    mods_dir = modifier_dir(target_path)
     if mods_dir.exists() and not mods_dir.is_dir():
-        raise RuntimeError(f"mods 已存在但不是文件夹：{mods_dir}")
+        raise RuntimeError(f"{mods_dir.name} 已存在但不是文件夹：{mods_dir}")
     if mods_dir.is_dir() and backend._is_link_or_junction(mods_dir):
-        raise RuntimeError(f"mods 目录是链接或联接点，已停止写入：{mods_dir}")
+        raise RuntimeError(f"{mods_dir.name} 目录是链接或联接点，已停止写入：{mods_dir}")
     loader_path = target_path / LOADER_NAME
     if loader_path.exists() and not loader_path.is_file():
         raise RuntimeError(f"xinput1_4.dll 被同名文件夹占用，已停止部署：{loader_path}")
 
     branch = vodka_layout.branch_display(target_path)
+    if kind == "lmb":
+        log(vodka_layout.LMB_COMPAT_WARNING)
     log(f"开始部署 Kerosene {deploy_version}（{branch} 版）到：{target_path}")
     log(f"备注：{NOTE}。")
 
     with zipfile.ZipFile(package_path) as archive:
-        files, dirs = _build_plan(archive)
+        files, dirs = _build_plan(archive, kind)
         total = len(files)
         report(5, "校验部署文件")
         source_hash: dict[str, str] = {}
@@ -300,7 +350,7 @@ def deploy(target: str | os.PathLike, log: Log = print, progress: Progress | Non
             log("已经是最新，不需要改动任何文件。")
             return {
                 "status": "latest", "modifier": "kerosene", "version": deploy_version,
-                "root": str(target_path), "branch": branch, "branch_tag": vodka_layout.branch_tag(target_path),
+                "root": str(target_path), "branch": branch, "branch_tag": vodka_layout.branch_tag(target_path), "target_kind": kind,
                 "mods": str(mods_dir), "total": total,
                 "new": 0, "overwritten": 0, "skipped": same, "moved": 0,
                 "backed_up": 0, "backup": "", "menu_key": MENU_KEY, "note": NOTE,
@@ -309,7 +359,7 @@ def deploy(target: str | os.PathLike, log: Log = print, progress: Progress | Non
 
         if not mods_dir.exists():
             mods_dir.mkdir(parents=True, exist_ok=True)
-            log("mods 目录不存在，已新建")
+            log(f"{mods_dir.name} 目录不存在，已新建")
         for rel_dir in dirs:
             target_path.joinpath(*_rel_parts(rel_dir)).mkdir(parents=True, exist_ok=True)
 
@@ -332,7 +382,7 @@ def deploy(target: str | os.PathLike, log: Log = print, progress: Progress | Non
 
         loader_foreign_replaced = False
         if loader_path.is_file() and any(rel == LOADER_NAME for rel, _ in todo):
-            own_markers = (mods_dir / "ViceHookLoader.log").is_file() or (mods_dir / VICEHOOK_NAME).is_file()
+            own_markers = (mods_dir / "ViceHookLoader.log").is_file() or _vicehook_path(target_path).is_file()
             if not own_markers:
                 loader_foreign_replaced = True
                 log("检测到已有的 xinput1_4.dll 不是 ViceHook 加载器（可能属于其他模组），将先备份再替换。")
@@ -355,7 +405,7 @@ def deploy(target: str | os.PathLike, log: Log = print, progress: Progress | Non
                 shutil.move(str(destination), str(old))
                 backed += 1
         if needs_version and version_path.is_file():
-            old = ensure_backup() / "mods" / DATA_NAME / "version.txt"
+            old = ensure_backup() / mods_dir.name / DATA_NAME / "version.txt"
             old.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(version_path), str(old))
             backed += 1
@@ -392,14 +442,37 @@ def deploy(target: str | os.PathLike, log: Log = print, progress: Progress | Non
         except OSError:
             version_ok = False
         if not version_ok:
-            raise RuntimeError("写入后校验失败：mods\\Kerosene\\version.txt 不一致。")
+            raise RuntimeError(f"写入后校验失败：{mods_dir.name}\\Kerosene\\version.txt 不一致。")
 
-    _remember_install(target_path)
+    if kind == "lmb":
+        # LMB 根运行时靠 vise.ini 的 enable_overlay 打开覆盖层（2026-12-30 实锤）。
+        # 只改已有 vise.ini 里的这一项，改前备份；没有该文件不臆造格式，只提示。
+        vise_ini = target_path / "vise.ini"
+        if vise_ini.is_file():
+            try:
+                text = vise_ini.read_text(encoding="utf-8-sig", errors="replace")
+                if "enable_overlay=true" not in text.replace(" ", "").lower():
+                    stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+                    backup_ini = target_path / BACKUP_ROOT / stamp / "vise.ini"
+                    backup_ini.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(vise_ini, backup_ini)
+                    if "enable_overlay" in text.lower():
+                        text = re.sub(r"(?im)^\s*enable_overlay\s*=.*$", "enable_overlay=true", text)
+                    else:
+                        text = text.rstrip("\r\n") + "\nenable_overlay=true\n"
+                    vise_ini.write_text(text, encoding="utf-8")
+                    log("已把根目录 vise.ini 的 enable_overlay 设为 true（原文件已备份）。")
+            except OSError as exc:
+                log(f"vise.ini 未能修改（{exc}），请手动确认 enable_overlay=true。")
+        else:
+            log("未找到根目录 vise.ini，请确认 LMB 运行时完整；Kerosene 文件已按 plugins\\ 布局部署。")
+
+    _remember_install(target_path, kind)
     report(100, "Kerosene 部署完成")
     log(f"校验通过：SHA256 全部一致，共 {total} 个文件。")
     return {
         "status": "installed", "modifier": "kerosene", "version": deploy_version,
-        "root": str(target_path), "branch": branch, "branch_tag": vodka_layout.branch_tag(target_path),
+        "root": str(target_path), "branch": branch, "branch_tag": vodka_layout.branch_tag(target_path), "target_kind": kind,
         "mods": str(mods_dir), "total": total,
         "new": new_count, "overwritten": overwrite_count, "skipped": same, "moved": moved_count,
         "backed_up": backed, "backup": str(backup) if backup else "", "menu_key": MENU_KEY, "note": NOTE,

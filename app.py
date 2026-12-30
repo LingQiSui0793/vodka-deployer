@@ -5,21 +5,25 @@ import time
 import hashlib
 import traceback
 import threading
+import shutil
+import html as _html
+import math
 from pathlib import Path
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QThread, Signal, QSettings, QSize, QTimer, QUrl, QLocale
-from PySide6.QtGui import QIcon, QPixmap, QFont, QColor, QPainter, QDesktopServices, QFontDatabase
+from PySide6.QtCore import Qt, QThread, Signal, QSettings, QSize, QTimer, QUrl, QLocale, QRect, QRectF, QPointF, QEvent, QElapsedTimer
+from PySide6.QtGui import QIcon, QPixmap, QFont, QColor, QPainter, QDesktopServices, QFontDatabase, QPen, QBrush, QPolygonF, QLinearGradient
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton,
     QHBoxLayout, QVBoxLayout, QGridLayout, QStackedWidget, QLineEdit,
-    QFileDialog, QMessageBox, QPlainTextEdit, QProgressBar, QSizePolicy,
+    QFileDialog, QGraphicsDropShadowEffect, QMessageBox, QPlainTextEdit, QProgressBar, QSizePolicy,
     QScrollArea, QDialog, QComboBox, QSpinBox, QCheckBox, QTreeWidget,
     QTreeWidgetItem, QHeaderView, QAbstractItemView, QButtonGroup,
-    QToolButton, QSpacerItem
+    QToolButton, QSpacerItem, QBoxLayout
 )
 
 import backend
+import compat_patch
 import custom_mod
 import i18n
 import modifier_updates
@@ -27,15 +31,77 @@ import self_update
 import kerosene
 import menyoo
 import nvapi
-import official
 import runtime_check
 import vodka_layout
 
 APP_NAME = "VODKA 一键部署助手"
-APP_VERSION = "1.8.3"
+APP_VERSION = "1.9.5"
 ORG_NAME = "VodkaDeployer"
+# 问题反馈 QQ 群（作者公开群号，三个群任选其一加入反馈）
+QQ_FEEDBACK_GROUPS = ("872831168", "1081499370", "1132249913")
 
 SOFTWARE_UPDATES = [
+    ("1.9.5", "2026-12-30", [
+        "【LMB 修改器布局修正】Menyoo / Kerosene 部署到 LMB 时改走实锤的正确层：根目录 plugins\\（Kerosene 另配根目录 xinput1_4.dll + ViceHook.dll 桥绑定，并确认 vise.ini 的 enable_overlay=true），不再误装到根目录 mods\\ 或 bin\\plugins\\；旧版误装文件部署时自动移到备份。VODKA 仍是 mods\\ 不变。内嵌 DLSS5+MFG 兼容补丁保持 v20。",
+        "【问题反馈】顶部入口改为「问题反馈」：弹窗顶部直接列出作者三个 QQ 群号（872831168 / 1081499370 / 1132249913），点「复制群号」即可复制，加群反馈问题最快；原功能申请表单保留在弹窗下方。",
+        "【LMB 全面兼容】LMB（Larp More Better）现在和 VODKA 一样全流程可用：一键部署可拖入/扫描 LMB 全量包并部署、桌面放「LMB 启动器 v版本号」快捷方式；更新页支持 LMB 包覆盖更新/回退（备份旧文件、保留 lmb.toml/larp.exe/mods，不误改 VODKA 启动器配置）；运行库页对 LMB 做关键文件完整性检查（larp-launcher.exe、tools\\larp_runtime.dll 等），VODKA 专属运行库（DLSS/MFG 等）明确显示不适用而非缺失；修改器/Mod 页对 LMB 放行+警告；智能检测能认出 LMB 安装与未 Prepare 状态；桌面快捷方式按钮对 LMB 同样有效。DLSS5+MFG 兼容补丁是 VODKA 专属，对 LMB 显示不适用并拦截误装。注意：LMB 修改器按根目录 plugins\\ 布局部署（Kerosene 已实测可呼出）；Menyoo 在 LMB 上仍未实测，可能无法呼出或崩溃，谨慎使用。",
+    ]),
+    ("1.9.4", "2026-12-29", [
+        "【LMB 识别】修改器部署页新增 LMB（Larp More Better）目标识别：手动选择或自动查找（快捷方式）能认出 LMB 目录并显示分支名，Menyoo / Kerosene 可部署到 LMB 的 mods\\（Kerosene 另写根目录 xinput1_4.dll），旧文件先备份。LMB 还没完成首次准备（Prepare to Play）时会明确提示先准备完再部署，不硬装。注意：LMB 0.9.1 原生运行时对 Menyoo/Kerosene 兼容性未验证，可能无法呼出或崩溃，部署确认与日志都会警告，实测通过前请谨慎使用。",
+    ]),
+    ("1.9.3", "2026-12-29", [
+        "【桌面快捷方式按钮】一键部署页底部快捷条新增「桌面快捷方式」按钮：点一下同时在桌面放置/刷新启动器（带分支+版本名，如「VODKA 启动器 v0.7.1」）与部署助手两个快捷方式，旧版本/旧分支的快捷方式自动清理；找不到 VODKA 目录时只放部署助手那个并弹窗说明原因。",
+    ]),
+    ("1.9.2", "2026-12-29", [
+        "【桌面快捷方式】更新/回退与一键部署之后，桌面自动放对应分支+版本的启动器快捷方式（如从 Vodka Continued 1.1.3 回退官方 0.7.1，桌面就是「VODKA 启动器 v0.7.1」；Continued 是「Vodka Continued 启动器 v1.1.3」，RDNA 同理），旧版本/旧分支的启动器快捷方式自动清理，不再留一堆指错版本的快捷方式。",
+        "【启动器配置同步】真正部署/更新了全量包时，启动器配置同步指向刚部署版本的主程序（写前自动备份原配置），避免回退后启动器还指着旧分支 exe、着色器版本对不上崩溃；跳过解压、智能检测、运行库修复不会改配置，不冲掉 DLSS5+MFG 兼容补丁的设置。",
+    ]),
+    ("1.9.1", "2026-12-28", [
+        "【新专栏】新增左侧独立页签「DLSS5+MFG 兼容」：一键安装 DLSS5+MFG 兼容补丁 v20（补丁作者：华 / 凌柒穗），解决 RTX 40 系不能同时使用 MFG 多帧生成和 DLSS 5 的崩溃问题，神经渲染强度可开到 100%；仍会有微微闪烁，但是可以接受。RTX 20/30 系不适用，RTX 50 系原生支持不需要；卸载一键切回原 exe。",
+    ]),
+    ("1.9.0", "2026-12-28", [
+        "【大版本】整个界面打散重做：石墨黑科技主题（青色霓虹、等宽标签、HUD 细线），左侧细导航栏 + 顶部状态条，部署步骤改右侧竖向时间线，路径与环境合并主列，日志改底部抽屉条。",
+        "【主题切换】顶部状态条新增「经典 / 科技」主题切换：经典紫蓝与新科技石墨青双主题，点选立即生效并自动保存，下次打开保持上次选择。",
+        "【实用功能】新增快捷条：一键打开部署/启动器目录与 Mod 文档、复制诊断信息、目标磁盘剩余空间显示、上次部署时间记录。",
+        "【新专栏】新增「Mod 部署」：重生游戏 Mod 文档全部 62 个 Mod 一次列全（游戏本体/启动器/修改器/角色/车辆/汉化/玩法），每个带备注与网盘跳转口，下载后拖入任意位置自动部署。",
+        "【启动器选择】扫描到的所有启动器版本与分支（官方版 / Vodka Continued / Vodka RDNA AMD 分支、已安装 / 全量包）下拉列出，选哪个部署哪个；包名没版本号时自动读包内 CHANGELOG、所在文件夹版本号，不再显示未知版本。",
+        "【AMD 兼容】一键部署第 3 步自动跳过，开始前弹窗提醒检查驱动版本并可一键打开 AMD 官网驱动页；环境页正确显示 AMD 显卡名；AMD 显卡时 RDNA 分支排最前。",
+        "【修改器】Menyoo DX12 与 Kerosene 内置载荷更新到原仓库最新版；检查更新后可下拉选择近 30 个历史版本部署（原作者 joeplenty / ACDevkit）。",
+        "【离线全家桶】离线运行库包按最新清单更新（MFG Unlocker 1.8.1 等），DLSS 5 Neural Rendering 双版本（RTX 50 签名版 + RTX 20/30/40 兼容版）内置，VC++ 与 WebView2 离线安装包内置，断网也能装齐。",
+        "【智能检测】运行库页顶部智能汇总：自动找全部 VODKA 安装并排序（启动器当前优先、排除备份），按显卡型号推荐分支与相关可选组件（AMD→RDNA/FSR，RTX 50→DLSS5 签名版、20/30/40→兼容版），多安装/版本不符/目录不一致直接大白话提示并给一键修复建议。",
+        "【桌面快捷方式】一键部署第 4 步在桌面固定生成/覆盖“VODKA 启动器”快捷方式，目标与工作目录都指向刚部署的最新全量包目录，图标取启动器本身，并清理旧版本号快捷方式；智能检测确认启动器目录、运行库一键修复后也会同步更新，日志写明快捷方式与目标路径。",
+        "【防装错目录】部署/运行库检查前自动与启动器实际使用的目录对账：不一致时弹窗列出两个路径，可改用启动器目录；运行库页顶部常显两个目录对照，部署后还会复查启动器目录。",
+        "【修复】运行库检查定位跳过备份文件夹不再误报缺失；可选组件不匹配也会补齐；部署助手自己的包不再被误扫成启动器。",
+        "【启动器打不开】运行库检查页一键清会话锁，不用重启电脑。",
+        "【英文界面】补齐 84 条漏译，修复文字截断显示不全，顶部栏紧凑化不挤压。",
+        "【界面细节】赞赏作者移到顶部显眼位置，顶部不再与左侧导航重复，导航文字加粗加大。",
+        "【科技 HUD】科技主题加满功能性 HUD：面板角括号框与扫描网格、CPU/内存/磁盘实时遥测（环形表+分段条）、GPU/驱动/VODKA 状态 LED、部署进度环形表与分段进度条、时间线节点环、电路走线分隔、切角主按钮、日志时间戳高亮。",
+        "【科技 HUD+】再加密一层：CPU/内存历史波形图、导航轨雷达扫描、六边形状态芯片、面板边缘刻度尺、鼠标坐标读数、指挥面板扫描线、底部数据跑马条，环形表改分段弧。",
+        "【元素补全】科技主题补回品牌名/副名、功能导航标题与作者署名（作者 / 抖音：凌霜镜），与经典主题逐项对齐不漏项。",
+        "【流畅度】HUD 动效提至 60 帧：静态网格/角框/雷达底图缓存成图，扫描线/跑马/雷达只重绘自身小区域，科技主题去掉整卡模糊阴影特效（经典保留），遥测数值不变不重绘。",
+    ]),
+    ("1.8.7", "2026-12-28", [
+        "AMD 显卡兼容：一键部署第 3 步自动跳过；开始部署前弹窗提醒 AMD 用户自己检查驱动版本并去 AMD 官网手动更新（可一键打开官网驱动页，也可直接继续）；环境页也能正确显示 AMD 显卡名。",
+        "新增「Mod 部署」专栏：重生游戏 Mod 文档全部 62 个 Mod 列出，每个带网盘跳转口，下载后拖入任意位置自动部署。",
+        "修复英文界面文字显示不全：窗口最小宽度加大，字段标签不再固定宽度截断。",
+        "界面优化：赞赏作者移到顶部显眼位置，顶部不再重复左侧功能导航，导航文字加粗加大，整体字重与对比度提升。",
+        "修改器页：Menyoo DX12 / Kerosene 内置载荷更新到原仓库最新版；检查更新后可下拉选择历史版本部署（原作者 joeplenty / ACDevkit）。",
+        "新增“选择启动器版本”：扫描到的所有启动器版本号与对应分支（官方版 / Vodka Continued / Vodka RDNA AMD 分支、已安装 / 全量包）全部列出，选哪个就部署哪个，不再只能自动选最新版；AMD 显卡时 RDNA 分支排最前。",
+    ]),
+    ("1.8.6", "2026-12-28", [
+        "修复运行库检查自动定位可能选中备份文件夹（backup）导致误报大量缺失：定位时跳过备份目录，优先选带运行库的真正安装目录。",
+        "DLSS 5 Neural Rendering 两个版本（RTX 50 签名版 + RTX 20/30/40 兼容版）内置进离线运行库包，运行库检查也补查这两项，断网也能装齐 DLSS5。",
+        "一键部署第 3 步加 AMD 备注：AMD 驱动需要手动去 AMD 官网下载更新，不想更新可直接跳过第三步；检测到 AMD 显卡时第三步自动跳过，直接进入第四步。",
+    ]),
+    ("1.8.5", "2026-12-27", [
+        "运行库检查页新增「修复启动器打不开（清会话锁）」：关游戏后再开启动器提示“会话正在使用中”时，一键结束残留进程并清理会话锁，不用重启电脑。",
+        "内置离线运行库包按当前清单更新（DLSS/Streamline/MFG Unlocker 1.8.1/FSR/XeSS/SDL3/D3D12 及可选 RR/Late Warp/INT8），VC++ x64/x86 与 WebView2 离线安装包一并内置，运行库部署/修复全程不用联网（国内连不上 GitHub 也不怕）；一键部署后可选组件不匹配也会联网补齐，不再只查必需项。",
+    ]),
+    ("1.8.4", "2026-12-27", [
+        "官方版与 Vodka Continued 并存时再加一道保险：启动器配置两种写法都认，部署目标与启动器当前使用的安装不一致时先弹窗警告确认，不再静默装错目录；Menyoo 载荷里的打包残留日志 plugins.log 不再部署。",
+        "移除更新工具的「从官网获取全量包」：官网已停，更新改为拖入或选择已有的官方 / Vodka Continued 等分支全量包。",
+        "左下角作者署名改大加粗，一眼能看清。",
+    ]),
     ("1.8.3", "2026-12-27", [
         "虚拟内存页数字输入框改用自制控件，彻底修复数字显示乱码。",
     ]),
@@ -165,7 +231,7 @@ def shortcut_check(output_path):
 
 
 def repair_desktop_shortcuts():
-    """刷新本软件桌面快捷方式，并修复桌面已有但图标为空白文档/目标失效的“VODKA 启动器.lnk”。"""
+    """刷新本软件桌面快捷方式，并修复桌面已有但图标为空白文档/目标失效的启动器快捷方式（重建为当前分支+版本名）。"""
     outcome = {"app_shortcut": "", "launcher": {"ok": False, "reason": ""}, "errors": []}
     try:
         outcome["app_shortcut"] = backend.create_app_shortcut(sys.executable, APP_VERSION)
@@ -268,10 +334,818 @@ def human_error(exc):
     return text if text else exc.__class__.__name__
 
 
+def _clear_layout(layout):
+    """Detach all widgets/layouts from a layout without deleting widgets."""
+    while layout.count():
+        item = layout.takeAt(0)
+        if item.layout() is not None:
+            _clear_layout(item.layout())
+            item.layout().deleteLater()
+        elif item.widget() is not None:
+            item.widget().hide()
+
+
+# ===== 科技主题 HUD：功能性科幻元素（经典主题全部不绘制/隐藏）=====
+CURRENT_THEME = "tech"
+HUD_CYAN = QColor(14, 124, 150)
+HUD_TEAL = QColor(10, 125, 100)
+HUD_AMBER = QColor(185, 130, 10)
+HUD_RED = QColor(201, 42, 75)
+HUD_LINE = QColor(14, 124, 150, 150)
+HUD_FAINT = QColor(14, 124, 150, 42)
+
+
+def _is_tech():
+    return CURRENT_THEME == "tech"
+
+
+def _hud_color(pct, invert=False):
+    """pct=占用率；invert 时 pct=剩余率（越低越危险）。"""
+    danger = pct <= 12 if invert else pct >= 90
+    warn = pct <= 25 if invert else pct >= 75
+    return HUD_RED if danger else HUD_AMBER if warn else HUD_CYAN
+
+
+_HUD_FRAME_CACHE = {}
+
+
+def _widget_on_screen(widget):
+    """可见且在滚动区视口内才跑动画，避免离屏重绘。"""
+    return widget.isVisible() and not widget.visibleRegion().isEmpty()
+
+
+def draw_hud_frame(painter, rect, brackets=True, grid=False):
+    """角括号框 + 切角强调 + 十字准星 + 可选扫描网格（全部手绘，无生僻字形）。
+
+    静态图案按尺寸缓存成 QPixmap：每帧只贴图，不再逐线重画刻度/网格
+    （此前每张卡、整页、主窗口每次重绘都要画几百条线）。"""
+    if not _is_tech() or rect.width() < 40 or rect.height() < 30:
+        return
+    w = int(math.ceil(rect.width())) + 1
+    h = int(math.ceil(rect.height())) + 1
+    try:
+        dpr = float(painter.device().devicePixelRatioF())
+    except Exception:
+        dpr = 1.0
+    key = (w, h, brackets, grid, round(dpr, 2))
+    pixmap = _HUD_FRAME_CACHE.get(key)
+    if pixmap is None:
+        if len(_HUD_FRAME_CACHE) > 96:
+            _HUD_FRAME_CACHE.clear()
+        pixmap = QPixmap(max(1, int(w * dpr)), max(1, int(h * dpr)))
+        pixmap.setDevicePixelRatio(dpr)
+        pixmap.fill(Qt.transparent)
+        frame_painter = QPainter(pixmap)
+        _draw_hud_frame_uncached(frame_painter, QRectF(0.5, 0.5, w - 1, h - 1), brackets, grid)
+        frame_painter.end()
+        _HUD_FRAME_CACHE[key] = pixmap
+    painter.drawPixmap(QPointF(rect.x() - 0.5, rect.y() - 0.5), pixmap)
+
+
+def _draw_hud_frame_uncached(painter, rect, brackets=True, grid=False):
+    painter.save()
+    painter.setRenderHint(QPainter.Antialiasing, True)
+    x, y, w, h = rect.x(), rect.y(), rect.width(), rect.height()
+    if grid:
+        painter.setPen(QPen(QColor(14, 124, 150, 16), 1))
+        gx = x + 24
+        while gx < x + w - 4:
+            painter.drawLine(int(gx), int(y + 4), int(gx), int(y + h - 4)); gx += 24
+        gy = y + 24
+        while gy < y + h - 4:
+            painter.drawLine(int(x + 4), int(gy), int(x + w - 4), int(gy)); gy += 24
+    # 面板边缘刻度尺：上/下短刻度 + 长刻度，左边缘同步
+    painter.setPen(QPen(QColor(14, 124, 150, 70), 1))
+    tx = x + 28
+    while tx < x + w - 20:
+        long_tick = int(tx - x) % 140 < 28
+        length = 7 if long_tick else 4
+        painter.drawLine(QPointF(tx, y + 1), QPointF(tx, y + 1 + length))
+        painter.drawLine(QPointF(tx, y + h - 1), QPointF(tx, y + h - 1 - length))
+        tx += 28
+    ty = y + 28
+    while ty < y + h - 20:
+        length = 7 if int(ty - y) % 140 < 28 else 4
+        painter.drawLine(QPointF(x + 1, ty), QPointF(x + 1 + length, ty))
+        ty += 28
+    if brackets:
+        arm, inset = 16, 1.5
+        painter.setPen(QPen(HUD_CYAN, 2))
+        for cx, cy, dx, dy in ((x + inset, y + inset, 1, 1), (x + w - inset, y + inset, -1, 1),
+                               (x + inset, y + h - inset, 1, -1), (x + w - inset, y + h - inset, -1, -1)):
+            painter.drawLine(QPointF(cx, cy), QPointF(cx + dx * arm, cy))
+            painter.drawLine(QPointF(cx, cy), QPointF(cx, cy + dy * arm))
+        # 右上切角三角强调
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QBrush(QColor(14, 124, 150, 90)))
+        painter.drawPolygon(QPolygonF([QPointF(x + w - 18, y + 1), QPointF(x + w - 1, y + 1),
+                                       QPointF(x + w - 1, y + 18)]))
+        # 左下十字准星
+        painter.setPen(QPen(HUD_LINE, 1))
+        cx, cy = x + 12, y + h - 12
+        painter.drawLine(QPointF(cx - 5, cy), QPointF(cx + 5, cy))
+        painter.drawLine(QPointF(cx, cy - 5), QPointF(cx, cy + 5))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawEllipse(QPointF(cx, cy), 3.2, 3.2)
+    painter.restore()
+
+
+class HudBackgroundWidget(QWidget):
+    """主窗口底：柔和浅色 + 扫描网格 + 电路走线（科技）；经典纯色。
+
+    整幅静态背景按窗口尺寸缓存成 QPixmap，重绘只贴图（此前子控件
+    每次刷新都可能连带重画全窗网格）。"""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_OpaquePaintEvent, True)
+        self._bg_cache = None
+        self._bg_key = None
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        if not _is_tech():
+            painter.fillRect(event.rect(), QColor(232, 236, 244))
+            return
+        dpr = self.devicePixelRatioF()
+        key = (self.width(), self.height(), round(dpr, 2))
+        if self._bg_key != key:
+            self._bg_key = key
+            pixmap = QPixmap(max(1, int(self.width() * dpr)), max(1, int(self.height() * dpr)))
+            pixmap.setDevicePixelRatio(dpr)
+            bg = QPainter(pixmap)
+            bg.fillRect(QRectF(0, 0, self.width(), self.height()), QColor(226, 231, 238))
+            w, h = self.width(), self.height()
+            bg.setPen(QPen(QColor(14, 124, 150, 20), 1))
+            for gx in range(28, w, 28):
+                bg.drawLine(gx, 0, gx, h)
+            for gy in range(28, h, 28):
+                bg.drawLine(0, gy, w, gy)
+            bg.setPen(Qt.NoPen)
+            bg.setBrush(QBrush(QColor(14, 124, 150, 55)))
+            for gx in range(28, w, 140):
+                for gy in range(28, h, 140):
+                    bg.drawEllipse(QPointF(gx, gy), 1.8, 1.8)
+            bg.setBrush(Qt.NoBrush)
+            bg.setPen(QPen(QColor(14, 124, 150, 70), 1.4))
+            for sx, sy, dx, dy in ((6, 6, 1, 1), (w - 6, 6, -1, 1), (6, h - 6, 1, -1), (w - 6, h - 6, -1, -1)):
+                pts = [QPointF(sx, sy), QPointF(sx + dx * 46, sy), QPointF(sx + dx * 62, sy + dy * 16),
+                       QPointF(sx + dx * 62, sy + dy * 52)]
+                for a, b in zip(pts, pts[1:]):
+                    bg.drawLine(a, b)
+                bg.setBrush(QBrush(QColor(226, 231, 238)))
+                bg.drawEllipse(pts[-1], 3.4, 3.4)
+                bg.setBrush(Qt.NoBrush)
+            bg.end()
+            self._bg_cache = pixmap
+        painter.drawPixmap(event.rect().topLeft(), self._bg_cache, event.rect())
+
+
+class StatusLed(QWidget):
+    """状态 LED：发光环 + 呼吸脉冲，颜色表状态（绿就绪/黄忙/红错/灰未知）。"""
+    _COLORS = {"ok": HUD_TEAL, "busy": HUD_AMBER, "error": HUD_RED, "off": QColor(138, 156, 174)}
+    def __init__(self, state="ok", parent=None):
+        super().__init__(parent)
+        self._state = state
+        self._phase = 0
+        self.setFixedSize(16, 16)
+        self._clock = QElapsedTimer()
+        self._clock.start()
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(50)
+    def _tick(self):
+        if _is_tech() and _widget_on_screen(self):
+            self.update()
+    def set_state(self, state):
+        state = state if state in self._COLORS else "off"
+        if state != self._state:
+            self._state = state
+            self.update()
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        color = QColor(self._COLORS[self._state])
+        c = QPointF(8, 8)
+        glow = QColor(color); glow.setAlpha(int(53 + 20 * math.sin(self._clock.elapsed() / 420.0)))
+        painter.setPen(Qt.NoPen); painter.setBrush(QBrush(glow))
+        painter.drawEllipse(c, 7.4, 7.4)
+        painter.setBrush(QBrush(color))
+        painter.drawEllipse(c, 3.8, 3.8)
+        painter.setBrush(QBrush(QColor(255, 255, 255, 170)))
+        painter.drawEllipse(QPointF(6.6, 6.6), 1.2, 1.2)
+
+
+class SegmentedBar(QWidget):
+    """分段遥测条：18 格，占用率变色（青/黄/红），未知显示空槽。"""
+    def __init__(self, segments=18, parent=None):
+        super().__init__(parent)
+        self._pct = None
+        self._segments = segments
+        self._invert = False
+        self.setMinimumHeight(12)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+    def set_value(self, pct, invert=False):
+        pct = None if pct is None else round(max(0.0, min(100.0, float(pct))))
+        if pct == self._pct and invert == self._invert:
+            return
+        self._pct = pct
+        self._invert = invert
+        self.update()
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        w, h = self.width(), min(self.height(), 12)
+        gap = 2.0
+        seg_w = max(2.0, (w - gap * (self._segments - 1)) / self._segments)
+        filled = 0 if self._pct is None else round(self._pct / 100 * self._segments)
+        color = HUD_CYAN if self._pct is None else _hud_color(self._pct, self._invert)
+        for i in range(self._segments):
+            x = i * (seg_w + gap)
+            if i < filled:
+                c = QColor(color); c.setAlpha(150 + int(105 * (i + 1) / max(filled, 1)))
+                painter.setBrush(QBrush(c)); painter.setPen(Qt.NoPen)
+            else:
+                painter.setBrush(QBrush(QColor(14, 124, 150, 26)))
+                painter.setPen(QPen(QColor(14, 124, 150, 60), 0.7))
+            painter.drawRect(QRectF(x, 1, seg_w, h - 2))
+
+
+class RingGauge(QWidget):
+    """环形仪表：270 度弧 + 刻度 + 中心等宽数值 + 底部标签。"""
+    def __init__(self, label, size=76, parent=None):
+        super().__init__(parent)
+        self._label = label
+        self._pct = None
+        self._invert = False
+        self.setFixedSize(size, size + 22)
+    def set_value(self, pct, invert=False):
+        pct = None if pct is None else round(max(0.0, min(100.0, float(pct))))
+        if pct == self._pct and invert == self._invert:
+            return
+        self._pct = pct
+        self._invert = invert
+        self.update()
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        size = self.width()
+        rect = QRectF(8, 8, size - 16, size - 16)
+        center = rect.center(); radius = rect.width() / 2
+        # 刻度
+        painter.setPen(QPen(QColor(14, 124, 150, 90), 1.2))
+        for i in range(13):
+            ang = math.radians(135 + i * 22.5)
+            r1, r2 = radius + 2.5, radius + (6 if i % 3 == 0 else 4)
+            painter.drawLine(QPointF(center.x() + r1 * math.cos(ang), center.y() + r1 * math.sin(ang)),
+                             QPointF(center.x() + r2 * math.cos(ang), center.y() + r2 * math.sin(ang)))
+        # 分段弧仪表：24 段弧，亮段=当前值，暗段=剩余量程
+        painter.setBrush(Qt.NoBrush)
+        segments = 24
+        lit = 0 if self._pct is None else round(self._pct / 100 * segments)
+        for i in range(segments):
+            start_angle = (225 - i * 270 / segments) * 16
+            span = -(270 / segments - 2.2) * 16
+            if i < lit:
+                color = QColor(_hud_color(self._pct, self._invert))
+                color.setAlpha(150 + int(105 * (i + 1) / max(lit, 1)))
+                painter.setPen(QPen(color, 6, Qt.SolidLine, Qt.FlatCap))
+            else:
+                painter.setPen(QPen(QColor(14, 124, 150, 34), 6, Qt.SolidLine, Qt.FlatCap))
+            painter.drawArc(rect, int(start_angle), int(span))
+        painter.setPen(QColor(30, 48, 66))
+        painter.setFont(QFont("Consolas", 13, QFont.Bold))
+        text = "--" if self._pct is None else f"{self._pct:.0f}%"
+        painter.drawText(QRectF(0, center.y() - 11, size, 22), Qt.AlignCenter, text)
+        painter.setPen(QColor(10, 99, 122))
+        painter.setFont(QFont("Microsoft YaHei UI", 9, QFont.Bold))
+        painter.drawText(QRectF(0, size + 3, size, 17), Qt.AlignCenter, self._label)
+
+
+
+class SparklineWidget(QWidget):
+    """CPU/RAM 历史波形：双线 + 填充 + 网格刻度，数据来自遥测刷新（2 秒一点）。"""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._cpu = []
+        self._ram = []
+        self.setFixedHeight(72)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+    def push(self, cpu, ram):
+        if cpu is not None:
+            self._cpu = (self._cpu + [max(0.0, min(100.0, float(cpu)))])[-48:]
+        if ram is not None:
+            self._ram = (self._ram + [max(0.0, min(100.0, float(ram)))])[-48:]
+        self.update()
+    def paintEvent(self, event):
+        if not _is_tech():
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        w, h = self.width(), self.height()
+        plot = QRectF(44, 22, max(40, w - 56), h - 42)
+        painter.setPen(QPen(QColor(14, 124, 150, 90), 1))
+        painter.setBrush(QBrush(QColor(14, 124, 150, 10)))
+        painter.drawRect(plot)
+        painter.setFont(QFont("Consolas", 8, QFont.Bold))
+        for pct in (0, 50, 100):
+            yy = plot.bottom() - plot.height() * pct / 100
+            painter.setPen(QPen(QColor(14, 124, 150, 45), 1, Qt.DashLine))
+            painter.drawLine(QPointF(plot.left(), yy), QPointF(plot.right(), yy))
+            painter.setPen(QColor(10, 99, 122))
+            painter.drawText(QRectF(0, yy - 7, 40, 14), Qt.AlignRight | Qt.AlignVCenter, f"{pct}%")
+        for gx in range(1, 8):
+            xx = plot.left() + plot.width() * gx / 8
+            painter.setPen(QPen(QColor(14, 124, 150, 32), 1))
+            painter.drawLine(QPointF(xx, plot.top()), QPointF(xx, plot.bottom()))
+        for series, color, label, ly in ((self._cpu, HUD_CYAN, "CPU", 3), (self._ram, HUD_TEAL, "RAM", 3)):
+            if len(series) >= 2:
+                pts = []
+                for i, value in enumerate(series):
+                    xx = plot.left() + plot.width() * i / max(len(series) - 1, 1)
+                    yy = plot.bottom() - plot.height() * value / 100
+                    pts.append(QPointF(xx, yy))
+                fill = QPolygonF(pts + [QPointF(plot.right(), plot.bottom()), QPointF(plot.left(), plot.bottom())])
+                fill_color = QColor(color); fill_color.setAlpha(34)
+                painter.setPen(Qt.NoPen); painter.setBrush(QBrush(fill_color))
+                painter.drawPolygon(fill)
+                painter.setBrush(Qt.NoBrush); painter.setPen(QPen(color, 1.8))
+                for a, b in zip(pts, pts[1:]):
+                    painter.drawLine(a, b)
+                painter.setPen(Qt.NoPen); painter.setBrush(QBrush(color))
+                painter.drawEllipse(pts[-1], 3.0, 3.0)
+            painter.setPen(color)
+            painter.setFont(QFont("Consolas", 8, QFont.Bold))
+            last = "--" if not series else f"{series[-1]:.0f}%"
+            painter.drawText(QRectF(plot.left() + 2 + (0 if label == "CPU" else 92), ly, 88, 15),
+                             Qt.AlignLeft | Qt.AlignVCenter, f"{label} {last}")
+        painter.setPen(QColor(10, 99, 122))
+        painter.drawText(QRectF(plot.right() - 118, h - 17, 118, 14), Qt.AlignRight | Qt.AlignVCenter, "HISTORY // 96S")
+
+
+class RadarWidget(QWidget):
+    """导航轨雷达扫描：扫描扇面 + 距离环 + 状态光点（SYS/GPU/OFFLINE 真实状态）。
+
+    60 帧：16ms 精确定时 + 按真实时间算角度；距离环/刻度/标签缓存成
+    底图，每帧只画扫描扇面和三个光点（72x90 小区域）。"""
+    _BLIPS = (("sys", 35, 0.62), ("gpu", 150, 0.82), ("net", 255, 0.45))
+    _COLORS = {"ok": HUD_TEAL, "busy": HUD_AMBER, "error": HUD_RED, "off": QColor(138, 156, 174)}
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._angle = 0.0
+        self.state_provider = None
+        self._base_cache = None
+        self.setFixedSize(72, 90)
+        self._clock = QElapsedTimer()
+        self._clock.start()
+        self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.PreciseTimer)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(16)
+    def _tick(self):
+        if _is_tech() and _widget_on_screen(self):
+            self._angle = (self._clock.elapsed() * 0.05625) % 360  # 56.25 度/秒，与原速一致
+            self.update()
+    def _base_pixmap(self):
+        if self._base_cache is not None:
+            return self._base_cache
+        dpr = self.devicePixelRatioF()
+        pixmap = QPixmap(int(72 * dpr), int(90 * dpr))
+        pixmap.setDevicePixelRatio(dpr)
+        pixmap.fill(Qt.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        center = QPointF(36, 36)
+        radius = 32
+        painter.setBrush(QBrush(QColor(14, 124, 150, 14)))
+        painter.setPen(QPen(HUD_LINE, 1.2))
+        painter.drawEllipse(center, radius, radius)
+        painter.setBrush(Qt.NoBrush)
+        for frac in (0.66, 0.33):
+            painter.setPen(QPen(QColor(14, 124, 150, 70), 1))
+            painter.drawEllipse(center, radius * frac, radius * frac)
+        painter.drawLine(QPointF(center.x() - radius, center.y()), QPointF(center.x() + radius, center.y()))
+        painter.drawLine(QPointF(center.x(), center.y() - radius), QPointF(center.x(), center.y() + radius))
+        for deg in range(0, 360, 30):
+            ang = math.radians(deg)
+            painter.setPen(QPen(HUD_LINE, 1.2))
+            painter.drawLine(QPointF(center.x() + (radius - 4) * math.cos(ang), center.y() + (radius - 4) * math.sin(ang)),
+                             QPointF(center.x() + radius * math.cos(ang), center.y() + radius * math.sin(ang)))
+        painter.setPen(QColor(10, 99, 122))
+        painter.setFont(QFont("Consolas", 8, QFont.Bold))
+        painter.drawText(QRectF(0, 71, 72, 16), Qt.AlignCenter, "SCAN // SYS")
+        painter.end()
+        self._base_cache = pixmap
+        return pixmap
+    def paintEvent(self, event):
+        if not _is_tech():
+            return
+        painter = QPainter(self)
+        painter.drawPixmap(0, 0, self._base_pixmap())
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        center = QPointF(36, 36)
+        radius = 32
+        for trail in range(6):
+            alpha = 52 - trail * 8
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(QColor(10, 125, 100, alpha)))
+            painter.drawPie(QRectF(center.x() - radius, center.y() - radius, radius * 2, radius * 2),
+                            int(-(self._angle - trail * 7) * 16), int(-7 * 16))
+        states = {}
+        if self.state_provider is not None:
+            try:
+                states = self.state_provider() or {}
+            except Exception:
+                states = {}
+        for key, deg, frac in self._BLIPS:
+            ang = math.radians(deg)
+            pos = QPointF(center.x() + radius * frac * math.cos(ang), center.y() + radius * frac * math.sin(ang))
+            diff = (self._angle - deg) % 360
+            boost = max(0.0, 1.0 - diff / 140.0)
+            color = QColor(self._COLORS.get(states.get(key, "off"), self._COLORS["off"]))
+            glow = QColor(color); glow.setAlpha(int(50 + 130 * boost))
+            painter.setPen(Qt.NoPen); painter.setBrush(QBrush(glow))
+            painter.drawEllipse(pos, 5.5 + 2.5 * boost, 5.5 + 2.5 * boost)
+            painter.setBrush(QBrush(color))
+            painter.drawEllipse(pos, 2.8, 2.8)
+
+
+class HexChip(QWidget):
+    """六边形状态芯片：科技六边形+状态点，经典回退圆角药丸。"""
+    _COLORS = {"ok": HUD_TEAL, "busy": HUD_AMBER, "error": HUD_RED,
+               "off": QColor(138, 156, 174), "info": HUD_CYAN}
+    def __init__(self, text, state="info", parent=None):
+        super().__init__(parent)
+        self._text = text
+        self._state = state
+        self.setFixedHeight(26)
+        self._fit_width()
+        self.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
+    def text(self):
+        return self._text
+    def _fit_width(self):
+        from PySide6.QtGui import QFontMetrics
+        metrics = QFontMetrics(QFont("Consolas", 9, QFont.Bold))
+        self.setMinimumWidth(metrics.horizontalAdvance(self._text) + 46)
+    def setText(self, text):
+        self._text = str(text)
+        self._fit_width()
+        self.update()
+    def set_state(self, state):
+        state = state if state in self._COLORS else "off"
+        if state != self._state:
+            self._state = state
+            self.update()
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        w, h = self.width(), self.height()
+        color = self._COLORS[self._state]
+        if _is_tech():
+            cut = 9
+            poly = QPolygonF([QPointF(cut, 1), QPointF(w - cut, 1), QPointF(w - 1, h / 2),
+                              QPointF(w - cut, h - 1), QPointF(cut, h - 1), QPointF(1, h / 2)])
+            fill = QColor(color); fill.setAlpha(26)
+            painter.setBrush(QBrush(fill)); painter.setPen(QPen(color, 1.2))
+            painter.drawPolygon(poly)
+            painter.setPen(Qt.NoPen); painter.setBrush(QBrush(color))
+            painter.drawEllipse(QPointF(13, h / 2), 3.0, 3.0)
+            painter.setPen(QColor(10, 99, 122))
+            painter.setFont(QFont("Consolas", 9, QFont.Bold))
+            painter.drawText(QRectF(21, 0, w - 29, h), Qt.AlignCenter, self._text)
+        else:
+            painter.setBrush(QBrush(QColor(255, 255, 255, 38)))
+            painter.setPen(QPen(QColor(255, 255, 255, 96), 1))
+            painter.drawRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), 13, 13)
+            painter.setPen(QColor(255, 255, 255))
+            painter.setFont(QFont("Microsoft YaHei UI", 9, QFont.Bold))
+            painter.drawText(self.rect(), Qt.AlignCenter, self._text)
+
+
+class DataTicker(QWidget):
+    """数据跑马条：时间/版本/窗口坐标/状态实时滚动（科技主题）。
+
+    60 帧：16ms 精确定时、按真实时间算偏移；背景刻度与文字单元各缓存
+    成 QPixmap，每帧只贴图平移（此前每 90ms 全宽重画刻度+多遍文字）。"""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.content_provider = None
+        self._bg_cache = None
+        self._bg_key = None
+        self._unit_cache = None
+        self._unit_text = None
+        self.setFixedHeight(26)
+        self.setMinimumHeight(26)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setAttribute(Qt.WA_OpaquePaintEvent, True)
+        self._clock = QElapsedTimer()
+        self._clock.start()
+        self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.PreciseTimer)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(16)
+    def _tick(self):
+        if _is_tech() and _widget_on_screen(self):
+            self.update()
+    def _background(self, w, h):
+        dpr = self.devicePixelRatioF()
+        key = (w, h, round(dpr, 2))
+        if self._bg_key == key:
+            return self._bg_cache
+        self._bg_key = key
+        pixmap = QPixmap(max(1, int(w * dpr)), max(1, int(h * dpr)))
+        pixmap.setDevicePixelRatio(dpr)
+        painter = QPainter(pixmap)
+        painter.setBrush(QBrush(QColor(231, 238, 243)))
+        painter.setPen(QPen(QColor(185, 210, 222), 1))
+        painter.drawRect(QRectF(0.5, 0.5, w - 1, h - 1))
+        painter.setPen(QPen(QColor(14, 124, 150, 70), 1))
+        for tx in range(12, w - 8, 28):
+            painter.drawLine(tx, 1, tx, 5)
+            painter.drawLine(tx, h - 5, tx, h - 1)
+        painter.setPen(Qt.NoPen); painter.setBrush(QBrush(HUD_CYAN))
+        painter.drawRect(QRectF(1, 1, 62, h - 2))
+        painter.setPen(QColor(238, 247, 248))
+        painter.setFont(QFont("Consolas", 9, QFont.Bold))
+        painter.drawText(QRectF(1, 0, 62, h), Qt.AlignCenter, "DATA //")
+        painter.end()
+        self._bg_cache = pixmap
+        return pixmap
+    def _unit(self, text, h):
+        if self._unit_text == text and self._unit_cache is not None:
+            return self._unit_cache
+        self._unit_text = text
+        font = QFont("Consolas", 10, QFont.Bold)
+        from PySide6.QtGui import QFontMetrics
+        unit_w = max(QFontMetrics(font).horizontalAdvance(text), 1)
+        dpr = self.devicePixelRatioF()
+        pixmap = QPixmap(max(1, int(unit_w * dpr)), max(1, int(h * dpr)))
+        pixmap.setDevicePixelRatio(dpr)
+        pixmap.fill(Qt.transparent)
+        painter = QPainter(pixmap)
+        painter.setPen(QColor(10, 99, 122))
+        painter.setFont(font)
+        painter.drawText(QRectF(0, 0, unit_w, h), Qt.AlignVCenter | Qt.AlignLeft, text)
+        painter.end()
+        self._unit_cache = pixmap
+        return pixmap
+    def paintEvent(self, event):
+        if not _is_tech():
+            return
+        painter = QPainter(self)
+        w, h = self.width(), self.height()
+        painter.drawPixmap(0, 0, self._background(w, h))
+        text = ""
+        if self.content_provider is not None:
+            try:
+                text = str(self.content_provider() or "")
+            except Exception:
+                text = ""
+        if not text:
+            text = f"VODKA DEPLOYER v{APP_VERSION} // OFFLINE READY // AUTO CHECK"
+        unit = self._unit(text + "    ///    ", h)
+        unit_w = max(unit.width() / unit.devicePixelRatio(), 1)
+        offset = (self._clock.elapsed() * 0.028) % unit_w  # 28px/秒匀速
+        painter.setClipRect(QRectF(64, 1, w - 65, h - 2))
+        xx = 72 - offset
+        while xx < w:
+            painter.drawPixmap(QPointF(xx, 0), unit)
+            xx += unit_w
+
+
+class CircuitDivider(QWidget):
+    """电路走线分隔线：主干 + 折弯支线 + 节点圆。"""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(14)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+    def paintEvent(self, event):
+        if not _is_tech():
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        w, cy = self.width(), 7
+        painter.setPen(QPen(HUD_LINE, 1.4))
+        painter.drawLine(2, cy, max(2, w - 70), cy)
+        painter.drawLine(max(2, w - 70), cy, max(2, w - 54), 2)
+        painter.drawLine(max(2, w - 54), 2, w - 8, 2)
+        painter.setBrush(QBrush(QColor(238, 241, 245)))
+        for nx, ny, r in ((2, cy, 3.2), (w // 3, cy, 2.4), (2 * w // 3, cy, 2.4), (w - 8, 2, 3.2)):
+            painter.drawEllipse(QPointF(nx, ny), r, r)
+
+
+class SegmentedProgressBar(QProgressBar):
+    """科技：24 格分段进度；经典：原样式。"""
+    def paintEvent(self, event):
+        if not _is_tech():
+            super().paintEvent(event)
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        segments, gap = 24, 2.0
+        w, h = self.width(), max(10, self.height())
+        seg_w = max(2.0, (w - gap * (segments - 1)) / segments)
+        pct = 0 if self.maximum() <= self.minimum() else             (self.value() - self.minimum()) / (self.maximum() - self.minimum()) * 100
+        filled = round(pct / 100 * segments)
+        for i in range(segments):
+            x = i * (seg_w + gap)
+            if i < filled:
+                grad = QLinearGradient(x, 0, x + seg_w, 0)
+                grad.setColorAt(0, HUD_CYAN); grad.setColorAt(1, HUD_TEAL)
+                painter.setBrush(QBrush(grad)); painter.setPen(Qt.NoPen)
+            else:
+                painter.setBrush(QBrush(QColor(14, 124, 150, 26)))
+                painter.setPen(QPen(QColor(14, 124, 150, 60), 0.7))
+            painter.drawRect(QRectF(x, 1, seg_w, h - 2))
+
+
+class HudButton(QPushButton):
+    """科技：切角多边形主按钮；经典：原样式。"""
+    def paintEvent(self, event):
+        if not _is_tech():
+            super().paintEvent(event)
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        w, h, cut = self.width(), self.height(), 14
+        poly = QPolygonF([QPointF(1, 1), QPointF(w - cut, 1), QPointF(w - 1, cut),
+                          QPointF(w - 1, h - 1), QPointF(cut, h - 1), QPointF(1, h - cut)])
+        if not self.isEnabled():
+            fill, edge, fg = QColor(216, 225, 234), QColor(179, 194, 210), QColor(138, 156, 174)
+        elif self.isDown():
+            fill, edge, fg = QColor(8, 88, 108), QColor(8, 88, 108), QColor(238, 247, 248)
+        elif self.underMouse():
+            fill, edge, fg = QColor(10, 125, 143), HUD_CYAN, QColor(238, 247, 248)
+        else:
+            grad = QLinearGradient(0, 0, w, 0)
+            grad.setColorAt(0, HUD_CYAN); grad.setColorAt(1, HUD_TEAL)
+            fill, edge, fg = grad, QColor(10, 99, 122), QColor(238, 247, 248)
+        painter.setBrush(QBrush(fill)); painter.setPen(QPen(edge, 1.4))
+        painter.drawPolygon(poly)
+        painter.setPen(QPen(QColor(255, 255, 255, 120), 1.6))
+        painter.drawLine(QPointF(8, h - 6), QPointF(30, h - 6))
+        painter.setPen(fg)
+        painter.setFont(self.font())
+        text_rect = QRectF(cut, 0, w - cut * 2, h)
+        painter.drawText(text_rect, Qt.AlignCenter, self.text())
+
+
+class HudNavButton(QPushButton):
+    """科技导航：自绘背景/文字保证垂直居中，选中时左侧菱形节点。"""
+    def paintEvent(self, event):
+        if not _is_tech():
+            super().paintEvent(event)
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        w, h, cy = self.width(), self.height(), self.height() / 2
+        if self.isChecked():
+            painter.setBrush(QBrush(QColor(14, 124, 150, 36)))
+            painter.setPen(QPen(QColor(185, 210, 222), 1))
+            painter.drawRect(QRectF(0.5, 0.5, w - 1, h - 1))
+            painter.setPen(Qt.NoPen); painter.setBrush(QBrush(HUD_CYAN))
+            painter.drawRect(QRectF(0, 0, 3, h))
+            painter.setPen(QPen(HUD_CYAN, 1.6))
+            painter.drawLine(QPointF(6, cy), QPointF(11, cy))
+            painter.setBrush(QBrush(HUD_TEAL)); painter.setPen(Qt.NoPen)
+            painter.drawPolygon(QPolygonF([QPointF(16, cy - 5), QPointF(21, cy),
+                                           QPointF(16, cy + 5), QPointF(11, cy)]))
+            fg = QColor(10, 99, 122)
+        elif self.underMouse():
+            painter.setBrush(QBrush(QColor(14, 124, 150, 18)))
+            painter.setPen(Qt.NoPen)
+            painter.drawRect(QRectF(0.5, 0.5, w - 1, h - 1))
+            fg = QColor(30, 48, 66)
+        else:
+            fg = QColor(77, 99, 120)
+        painter.setPen(fg)
+        painter.setFont(self.font())
+        painter.drawText(QRectF(28, 0, w - 34, h), Qt.AlignLeft | Qt.AlignVCenter, self.text())
+
+
 class Card(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setProperty("card", True)
+        self.sync_shadow()
+
+    def sync_shadow(self):
+        """科技主题关掉整卡模糊阴影特效：QGraphicsEffect 会让卡内任何
+        子控件刷新都整卡离屏重渲+28px 模糊，是 HUD 动效掉到个位数帧的
+        主因；科技主题靠角括号框/边框分层，不需要柔影。经典主题保留。"""
+        if _is_tech():
+            if self.graphicsEffect() is not None:
+                self.setGraphicsEffect(None)
+        elif self.graphicsEffect() is None:
+            shadow = QGraphicsDropShadowEffect(self)
+            shadow.setBlurRadius(28)
+            shadow.setOffset(0, 8)
+            shadow.setColor(QColor(31, 47, 63, 30))
+            self.setGraphicsEffect(shadow)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if _is_tech():
+            draw_hud_frame(QPainter(self), QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5),
+                           grid=self.objectName() in ("hero", "navBar"))
+
+
+class HudHeroCard(Card):
+    """指挥面板：科技主题柔和扫描线上下扫过。
+
+    60 帧：16ms 精确定时、按真实时间算位置；只重绘扫描带新旧位置的
+    并集区域（此前每 90ms 整卡 update，连带整卡阴影离屏重渲）。"""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._last_y = None
+        self._clock = QElapsedTimer()
+        self._clock.start()
+        self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.PreciseTimer)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(16)
+    def _scan_y(self):
+        phase = (self._clock.elapsed() % 7500) / 7500.0  # 7.5 秒一扫，与原速一致
+        return 6 + phase * max(self.height() - 12, 1)
+    def _tick(self):
+        if not _is_tech() or not _widget_on_screen(self):
+            self._last_y = None
+            return
+        yy = self._scan_y()
+        if self._last_y is None or abs(yy - self._last_y) > self.height() / 2:
+            self.update()
+        else:
+            top = int(min(yy, self._last_y)) - 20
+            bottom = int(max(yy, self._last_y)) + 20
+            self.update(QRect(0, max(0, top), self.width(), bottom - max(0, top)))
+        self._last_y = yy
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not _is_tech():
+            return
+        painter = QPainter(self)
+        w, h = self.width(), self.height()
+        yy = self._scan_y()
+        grad = QLinearGradient(0, yy - 16, 0, yy + 16)
+        grad.setColorAt(0, QColor(14, 124, 150, 0))
+        grad.setColorAt(0.5, QColor(14, 124, 150, 30))
+        grad.setColorAt(1, QColor(14, 124, 150, 0))
+        painter.setPen(Qt.NoPen); painter.setBrush(QBrush(grad))
+        painter.drawRect(QRectF(3, yy - 16, w - 6, 32))
+        painter.setPen(QPen(QColor(14, 124, 150, 110), 1.2))
+        painter.drawLine(QPointF(8, yy), QPointF(w - 8, yy))
+        painter.setBrush(QBrush(HUD_TEAL)); painter.setPen(Qt.NoPen)
+        painter.drawPolygon(QPolygonF([QPointF(w - 18, yy - 5), QPointF(w - 8, yy), QPointF(w - 18, yy + 5)]))
+
+
+class PageLogPanel(Card):
+    """每页独立日志区：时间戳条目 + 复制日志（报错反馈）+ 清空。"""
+
+    def __init__(self, title, placeholder, height=84, parent=None):
+        super().__init__(parent)
+        self.page_title = title
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 16)
+        layout.setSpacing(8)
+        header = QHBoxLayout()
+        label = QLabel(title)
+        label.setObjectName("sectionTitle")
+        header.addWidget(label)
+        header.addStretch(1)
+        self.copy_button = QPushButton("复制日志")
+        self.copy_button.setProperty("textButton", True)
+        self.copy_button.setToolTip("复制本页日志，可直接粘贴发给作者/群友排查报错")
+        self.copy_button.clicked.connect(self.copy_log)
+        header.addWidget(self.copy_button)
+        open_logs = QPushButton("打开报告目录")
+        open_logs.setProperty("textButton", True)
+        open_logs.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(app_data_dir() / "logs"))))
+        header.addWidget(open_logs)
+        clear = QPushButton("清空")
+        clear.setProperty("textButton", True)
+        clear.clicked.connect(lambda: self.log.clear())
+        header.addWidget(clear)
+        layout.addLayout(header)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(3000)
+        self.log.setPlaceholderText(placeholder)
+        self.log.setFixedHeight(height)
+        layout.addWidget(self.log)
+        (app_data_dir() / "logs").mkdir(exist_ok=True)
+
+    def append_log(self, text):
+        stamp = datetime.now().strftime("%H:%M:%S")
+        if _is_tech():
+            self.log.appendHtml(
+                f'<span style="color:#0a637a;font-weight:700">&gt;&gt; [{stamp}]</span> '
+                f'<span style="color:#24586b">{_html.escape(str(text))}</span>')
+        else:
+            self.log.appendPlainText(f"[{stamp}] {text}")
+
+    def copy_log(self):
+        body = self.log.toPlainText().strip() or "（本页暂无日志）"
+        header = f"{APP_NAME} v{APP_VERSION} · {self.page_title} · {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+        QApplication.clipboard().setText(header + "\n" + body)
+        self.append_log("本页日志已复制到剪贴板，可直接粘贴发给作者/群友排查。")
 
 
 class PageTitle(QWidget):
@@ -279,13 +1153,28 @@ class PageTitle(QWidget):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(5)
+        layout.setSpacing(8)
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        dot = QLabel("//")
+        dot.setObjectName("titleDot")
+        dot.setFixedWidth(28)
+        dot.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        dot.setMinimumHeight(38)
         name = QLabel(title)
         name.setObjectName("pageTitle")
+        name.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        name.setMinimumHeight(38)
+        head.addWidget(dot, 0, Qt.AlignVCenter)
+        head.addWidget(name, 0, Qt.AlignVCenter)
+        head.addStretch(1)
         desc = QLabel(subtitle)
         desc.setObjectName("muted")
         desc.setWordWrap(True)
-        layout.addWidget(name)
+        desc.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        desc.setMinimumHeight(20)
+        desc.setContentsMargins(38, 0, 0, 0)
+        layout.addLayout(head)
         layout.addWidget(desc)
 
 
@@ -296,19 +1185,22 @@ class PathRow(QWidget):
         self.filter_text = filter_text
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        layout.setSpacing(12)
         caption = QLabel(label)
         caption.setFixedWidth(112)
+        caption.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         caption.setObjectName("fieldLabel")
         self.edit = QLineEdit()
         self.edit.setClearButtonEnabled(True)
+        self.edit.setMinimumWidth(0)
+        self.edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.button = QPushButton("浏览")
         self.button.setProperty("secondary", True)
-        self.button.setFixedWidth(72)
+        self.button.setFixedWidth(88)
         self.button.clicked.connect(self.browse)
-        layout.addWidget(caption)
-        layout.addWidget(self.edit, 1)
-        layout.addWidget(self.button)
+        layout.addWidget(caption, 0, Qt.AlignVCenter)
+        layout.addWidget(self.edit, 1, Qt.AlignVCenter)
+        layout.addWidget(self.button, 0, Qt.AlignVCenter)
 
     def browse(self):
         current = self.edit.text().strip() or str(Path.home())
@@ -327,38 +1219,139 @@ class PathRow(QWidget):
 
 
 class FlowStep(Card):
+    """部署步骤卡：经典横排与科技竖向时间线两种内部排版。
+
+    两种排版都必须露出「单独执行」按钮：经典卡片较窄，若沿用科技的
+    「编号｜文字｜状态+按钮」三列，按钮会被挤出卡片，所以经典改为
+    「编号+标题+状态」一行、「说明+单独执行」一行，按钮固定在右下角。
+    """
+
     def __init__(self, number, title, description, on_run=None):
         super().__init__()
-        self.setMinimumHeight(126)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(7)
-        top = QHBoxLayout()
-        top.setSpacing(6)
+        self.setMinimumHeight(96)
         self.number = QLabel(f"0{number}")
         self.number.setObjectName("stepNumber")
+        self.number.setAlignment(Qt.AlignCenter)
+        self.title_label = QLabel(title)
+        self.title_label.setObjectName("stepTitle")
+        self.title_label.setWordWrap(True)
+        self.desc_label = QLabel(description)
+        self.desc_label.setObjectName("mutedSmall")
+        self.desc_label.setWordWrap(True)
+        self.dots_label = QLabel(" ".join("●" if i < number else "○" for i in range(1, 5)))
+        self.dots_label.setObjectName("stepDots")
         self.state = QLabel("等待")
+        self.state.setMinimumWidth(76)
         self.state.setObjectName("stepWaiting")
-        self.state.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.state.setAlignment(Qt.AlignCenter)
         self.run_button = QPushButton("单独执行")
+        self.run_button.setMinimumWidth(76)
         self.run_button.setProperty("stepRun", True)
         self.run_button.setCursor(Qt.PointingHandCursor)
         self.run_button.setToolTip(f"只执行第 {number} 步：{title}")
         if on_run is not None:
             self.run_button.clicked.connect(on_run)
-        top.addWidget(self.number)
-        top.addStretch(1)
-        top.addWidget(self.run_button)
-        top.addWidget(self.state)
-        name = QLabel(title)
-        name.setObjectName("stepTitle")
-        desc = QLabel(description)
-        desc.setObjectName("mutedSmall")
-        desc.setWordWrap(True)
-        layout.addLayout(top)
-        layout.addWidget(name)
-        layout.addWidget(desc)
-        layout.addStretch(1)
+        self._layout_theme = None
+        self._state_key = "waiting"
+        self._root_layout = QVBoxLayout(self)
+        self.set_layout_theme("tech")
+
+    def set_layout_theme(self, theme):
+        """Re-arrange this step card for classic (horizontal) or tech (timeline)."""
+        classic = theme == "classic"
+        mode = "classic" if classic else "tech"
+        if mode == self._layout_theme:
+            self.run_button.show()
+            self.state.show()
+            return
+        self._layout_theme = mode
+        _clear_layout(self._root_layout)
+        for widget in (self.number, self.title_label, self.desc_label,
+                       self.dots_label, self.state, self.run_button):
+            widget.setParent(self)
+            widget.show()
+        root = self._root_layout
+        if classic:
+            root.setContentsMargins(16, 14, 16, 14)
+            root.setSpacing(8)
+            self.setMinimumHeight(132)
+            self.number.setFixedSize(40, 40)
+            self.run_button.setMinimumSize(84, 30)
+            self.run_button.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
+            header = QHBoxLayout()
+            header.setSpacing(10)
+            header.addWidget(self.number, 0, Qt.AlignVCenter)
+            header.addWidget(self.title_label, 1, Qt.AlignVCenter)
+            header.addWidget(self.state, 0, Qt.AlignVCenter)
+            root.addLayout(header)
+            body = QHBoxLayout()
+            body.setSpacing(10)
+            text_col = QVBoxLayout()
+            text_col.setSpacing(4)
+            text_col.addWidget(self.desc_label)
+            text_col.addWidget(self.dots_label)
+            body.addLayout(text_col, 1)
+            body.addWidget(self.run_button, 0, Qt.AlignBottom)
+            root.addLayout(body, 1)
+        else:
+            root.setContentsMargins(16, 16, 16, 16)
+            root.setSpacing(0)
+            self.setMinimumHeight(96)
+            self.number.setFixedSize(48, 48)
+            self.run_button.setMinimumSize(0, 0)
+            self.run_button.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
+            row = QHBoxLayout()
+            row.setSpacing(16)
+            row.addWidget(self.number, 0, Qt.AlignTop)
+            text_col = QVBoxLayout()
+            text_col.setSpacing(4)
+            text_col.addWidget(self.title_label)
+            text_col.addWidget(self.desc_label)
+            text_col.addWidget(self.dots_label)
+            row.addLayout(text_col, 1)
+            side = QVBoxLayout()
+            side.setContentsMargins(14, 0, 0, 0)
+            side.setSpacing(8)
+            side.addWidget(self.state)
+            side.addWidget(self.run_button)
+            side.addStretch(1)
+            row.addLayout(side)
+            root.addLayout(row)
+        self.updateGeometry()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not _is_tech():
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        # 编号节点环 + 向下电路走线（时间线节点感）
+        geo = self.number.geometry()
+        center = QPointF(geo.center())
+        ring_color = {"ok": HUD_TEAL, "skipped": HUD_TEAL, "running": HUD_AMBER,
+                      "warning": HUD_AMBER, "error": HUD_RED}.get(self._state_key, HUD_CYAN)
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(ring_color, 1.8))
+        painter.drawEllipse(center, geo.width() / 2 + 4, geo.height() / 2 + 4)
+        painter.setPen(QPen(QColor(14, 124, 150, 70), 1.2, Qt.DashLine))
+        painter.drawArc(QRectF(center.x() - geo.width() / 2 - 8, center.y() - geo.height() / 2 - 8,
+                               geo.width() + 16, geo.height() + 16), 30 * 16, 120 * 16)
+        if self._layout_theme == "tech":
+            painter.setPen(QPen(HUD_LINE, 1.4))
+            painter.drawLine(QPointF(center.x(), geo.bottom() + 6),
+                             QPointF(center.x(), self.height() - 8))
+            painter.setBrush(QBrush(QColor(238, 241, 245)))
+            painter.drawEllipse(QPointF(center.x(), self.height() - 8), 3.0, 3.0)
+        # 状态 LED（状态药丸左侧）
+        sgeo = self.state.geometry()
+        led = {"ok": HUD_TEAL, "skipped": HUD_TEAL, "running": HUD_AMBER,
+               "warning": HUD_AMBER, "error": HUD_RED}.get(self._state_key, QColor(138, 156, 174))
+        painter.setPen(Qt.NoPen)
+        glow = QColor(led); glow.setAlpha(60)
+        painter.setBrush(QBrush(glow))
+        painter.drawEllipse(QPointF(sgeo.left() - 9, sgeo.center().y()), 6.4, 6.4)
+        painter.setBrush(QBrush(led))
+        painter.drawEllipse(QPointF(sgeo.left() - 9, sgeo.center().y()), 3.4, 3.4)
 
     def set_state(self, state):
         labels = {
@@ -369,11 +1362,13 @@ class FlowStep(Card):
             "warning": ("需确认", "stepWarning"),
             "error": ("失败", "stepError"),
         }
+        self._state_key = state
         text, obj = labels.get(state, labels["waiting"])
         self.state.setText(text)
         self.state.setObjectName(obj)
         self.state.style().unpolish(self.state)
         self.state.style().polish(self.state)
+        self.update()
 
 
 class Worker(QThread):
@@ -426,10 +1421,10 @@ class DropZone(QFrame):
         super().__init__()
         self.setObjectName("dropZone")
         self.setAcceptDrops(True)
-        self.setMinimumHeight(112)
+        self.setMinimumHeight(128)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 12, 20, 12)
-        layout.setSpacing(4)
+        layout.setContentsMargins(24, 16, 24, 16)
+        layout.setSpacing(8)
         layout.setAlignment(Qt.AlignCenter)
         self.title = QLabel("拖入 VODKA 最新全量安装包")
         self.title.setObjectName("dropTitle")
@@ -445,6 +1440,11 @@ class DropZone(QFrame):
         layout.addWidget(self.subtitle)
         layout.addSpacing(8)
         layout.addWidget(self.file_label)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if _is_tech():
+            draw_hud_frame(QPainter(self), QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), grid=True)
 
     def dragEnterEvent(self, event):
         if any(url.isLocalFile() for url in event.mimeData().urls()):
@@ -622,19 +1622,39 @@ class ReleaseNotesDialog(QDialog):
 
 
 class FeatureRequestDialog(QDialog):
-    """功能申请入口：填写后打开 GitHub Issue 新建页（预填），作者在 Issues 查看。"""
+    """问题反馈入口：顶部 QQ 群号（主要入口，可复制），下方保留功能申请表单。"""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("功能申请")
+        self.setWindowTitle("问题反馈")
         self.setModal(True)
-        self.resize(620, 560)
+        self.resize(620, 720)
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 20, 24, 20)
         root.setSpacing(10)
-        title = QLabel("想要什么功能？告诉作者")
+        title = QLabel("遇到问题？加 QQ 群反馈")
         title.setObjectName("donateTitle")
         root.addWidget(title)
+        qq_hint = QLabel("作者 QQ 群（任选一个加入，群里反馈问题、提功能都行）：")
+        qq_hint.setObjectName("muted")
+        qq_hint.setWordWrap(True)
+        root.addWidget(qq_hint)
+        for group_no in QQ_FEEDBACK_GROUPS:
+            row = QHBoxLayout()
+            label = QLabel(f"QQ 群：{group_no}")
+            label.setObjectName("donateTitle")
+            label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            row.addWidget(label)
+            row.addStretch(1)
+            copy_button = QPushButton("复制群号")
+            copy_button.setProperty("secondary", True)
+            copy_button.clicked.connect(
+                lambda _checked=False, no=group_no, btn=copy_button: self._copy_group(no, btn))
+            row.addWidget(copy_button)
+            root.addLayout(row)
+        form_title = QLabel("也可以在这里提交功能申请")
+        form_title.setObjectName("donateTitle")
+        root.addWidget(form_title)
         hint = QLabel("填写后点「提交申请」，会直接发送到作者邮箱，不需要任何账号。")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
@@ -672,10 +1692,14 @@ class FeatureRequestDialog(QDialog):
         root.addLayout(row)
         i18n.apply_to_widget(self)
 
+    def _copy_group(self, group_no, button):
+        QApplication.clipboard().setText(group_no)
+        button.setText("已复制")
+
     def _submit(self):
         feature = self.feature_edit.toPlainText().strip()
         if not feature:
-            QMessageBox.warning(self, "功能申请", "请先填写想要的功能。")
+            QMessageBox.warning(self, "问题反馈", "请先填写想要的功能。")
             return
         title = self.title_edit.text()
         scenario = self.scenario_edit.toPlainText()
@@ -685,12 +1709,12 @@ class FeatureRequestDialog(QDialog):
         self._submit_worker = worker
 
         def on_success(_result):
-            QMessageBox.information(self, "功能申请", "申请已发送到作者邮箱，感谢反馈！")
+            QMessageBox.information(self, "问题反馈", "申请已发送到作者邮箱，感谢反馈！")
             self.accept()
 
         def on_failure(message):
             answer = QMessageBox.question(
-                self, "功能申请",
+                self, "问题反馈",
                 f"{message}\n\n改用 GitHub Issues 提交吗？（需要 GitHub 账号）")
             if answer == QMessageBox.Yes:
                 url = self_update.feature_request_url(title, feature, scenario, contact, APP_VERSION)
@@ -741,6 +1765,11 @@ class ModDropZone(QFrame):
                 paths.append(url.toLocalFile())
         return paths
 
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if _is_tech():
+            draw_hud_frame(QPainter(self), QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), grid=True)
+
     def dragEnterEvent(self, event):
         if self._archives(event):
             event.acceptProposedAction()
@@ -762,6 +1791,43 @@ class ModDropZone(QFrame):
             event.acceptProposedAction()
 
 
+
+def _same_dir(a, b):
+    try:
+        return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
+    except Exception:
+        return False
+
+
+def confirm_dir_matches_launcher(parent, target, action="部署"):
+    """目标目录与启动器配置当前目录不一致时弹窗对账。
+    返回应使用的目录字符串；用户取消返回 None。无启动器配置/一致时原样返回。"""
+    if vodka_layout.is_lmb_dir(target):
+        return str(target)  # LMB 无 VODKA 启动器配置，不与 VODKA 目录对账
+    detected = backend.detect_existing_install()
+    if not detected or _same_dir(target, detected):
+        return str(target)
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Warning)
+    box.setWindowTitle("目录不一致：可能装错地方")
+    box.setText(
+        f"⚠ 你要{action}的目录，和 VODKA 启动器实际使用的目录不是同一个！\n\n"
+        f"启动器当前使用：\n{detected}\n\n"
+        f"本次{action}目录：\n{target}\n\n"
+        "如果装到另一个目录，启动器里仍会显示运行库缺失（牛头不对马嘴）。\n"
+        "建议改用启动器目录。")
+    use_launcher = box.addButton("改用启动器目录", QMessageBox.AcceptRole)
+    keep = box.addButton("仍用当前目录", QMessageBox.ActionRole)
+    box.addButton("取消", QMessageBox.RejectRole)
+    box.setDefaultButton(use_launcher)
+    box.exec()
+    clicked = box.clickedButton()
+    if clicked is use_launcher:
+        return detected
+    if clicked is keep:
+        return str(target)
+    return None
+
 class DeployPage(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -770,73 +1836,79 @@ class DeployPage(QWidget):
         self.last_report = None
         self.steps = []
         self._single_step_running = False
+        # ===== 新布局：左主列（指挥面板+路径/环境合并）｜右竖向时间线｜底部日志抽屉 =====
         root = QVBoxLayout(self)
+        self.root_layout = root
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(16)
-        root.addWidget(PageTitle("一键安装与部署", "扫描全量包、补齐运行库、优化 NVIDIA，并启动 VODKA 检查环境。"))
+        root.setSpacing(12)
+        self.page_title = PageTitle("一键安装与部署", "扫描全量包、补齐运行库、优化 NVIDIA，并启动 VODKA 检查环境。")
+        root.addWidget(self.page_title)
 
-        hero = QFrame()
+        main_row = QHBoxLayout()
+        main_row.setSpacing(14)
+        left_col = QVBoxLayout()
+        left_col.setSpacing(12)
+
+        # 指挥面板：原 hero 收进主列顶部，按钮改到底部一行
+        hero = HudHeroCard()
+        self.hero = hero
         hero.setObjectName("hero")
-        hero_layout = QHBoxLayout(hero)
-        hero_layout.setContentsMargins(24, 22, 24, 22)
-        hero_text = QVBoxLayout()
+        hero.setMinimumWidth(0)
+        hero.setMinimumHeight(212)
+        hero.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        hero_layout = QVBoxLayout(hero)
+        hero_layout.setContentsMargins(22, 16, 22, 16)
+        hero_layout.setSpacing(10)
         title = QLabel("四步就绪，直接开玩")
         title.setObjectName("heroTitle")
+        title.setMinimumHeight(38)
+        title.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.hero_subtitle = QLabel("按顺序自动执行，失败时停在现场并给出原因；也可点每步的“单独执行”只做其中一步")
         self.hero_subtitle.setObjectName("heroSubtitle")
-        hero_text.addWidget(title)
-        hero_text.addWidget(self.hero_subtitle)
+        self.hero_subtitle.setWordWrap(True)
+        self.hero_subtitle.setMinimumHeight(36)
+        self.hero_subtitle.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.hero_subtitle.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        hero_layout.addWidget(title)
+        hero_layout.addWidget(self.hero_subtitle)
+        chips = QHBoxLayout()
+        chips.setSpacing(8)
+        for chip_text in ("STEP 01-04", "OFFLINE READY", "AUTO CHECK"):
+            chip = HexChip(chip_text, "ok" if chip_text == "OFFLINE READY" else "info")
+            chips.addWidget(chip)
+        chips.addStretch(1)
+        hero_layout.addLayout(chips)
+        hero_buttons = QHBoxLayout()
+        hero_buttons.setSpacing(10)
         self.tutorial_button = QPushButton("使用教程")
         self.tutorial_button.setObjectName("heroTutorialButton")
-        self.tutorial_button.setMinimumSize(132, 46)
+        self.tutorial_button.setMinimumSize(124, 46)
         self.tutorial_button.setCursor(Qt.PointingHandCursor)
         self.tutorial_button.setToolTip(TUTORIAL_VIDEOS["deploy"][2])
         self.tutorial_button.clicked.connect(lambda: open_tutorial_video(self, "deploy"))
-        self.start_button = QPushButton("开始一键部署")
+        self.start_button = HudButton("开始一键部署")
         self.start_button.setObjectName("heroButton")
-        self.start_button.setMinimumSize(170, 46)
+        self.start_button.setMinimumSize(200, 46)
         self.start_button.clicked.connect(self.start_deploy)
-        hero_layout.addLayout(hero_text, 1)
-        hero_layout.addWidget(self.tutorial_button)
-        hero_layout.addWidget(self.start_button)
-        root.addWidget(hero)
+        hero_buttons.addWidget(self.start_button, 1)
+        hero_buttons.addWidget(self.tutorial_button)
+        hero_layout.addLayout(hero_buttons)
+        left_col.addWidget(hero)
 
-        flow = QHBoxLayout()
-        flow.setSpacing(12)
-        for index, (number, name, desc) in enumerate((
-            (1, "解压全量包", "自动定位最新版本\n验证启动器文件"),
-            (2, "安装运行库", "内置离线安装包\n自动安装全部组件"),
-            (3, "NVIDIA 优化", "缓存设为无限制\n核验官方驱动状态"),
-            (4, "打开启动器并检查", "桌面创建快捷方式\n打开 VODKA 启动器"),
-        )):
-            step = FlowStep(number, name, desc, on_run=lambda checked=False, i=index: self.run_single_step(i))
-            self.steps.append(step)
-            flow.addWidget(step, 1)
-        root.addLayout(flow)
-
-        progress_row = QHBoxLayout()
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 100)
-        self.progress.setValue(0)
-        self.progress.setTextVisible(False)
-        self.progress_text = QLabel("准备就绪")
-        self.progress_text.setObjectName("mutedSmall")
-        self.progress_text.setFixedWidth(180)
-        progress_row.addWidget(self.progress, 1)
-        progress_row.addWidget(self.progress_text)
-        root.addLayout(progress_row)
         self.summary = QLabel("")
         self.summary.setObjectName("summaryBanner")
         self.summary.setWordWrap(True)
         self.summary.setVisible(False)
-        root.addWidget(self.summary)
+        left_col.addWidget(self.summary)
 
-        body = QHBoxLayout()
-        body.setSpacing(16)
+        # 路径 + 环境合并成一张主卡：环境改底部横向规格条
         config_card = Card()
+        self.config_card = config_card
+        config_card.setMinimumWidth(0)
+        config_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         config = QVBoxLayout(config_card)
-        config.setContentsMargins(18, 18, 18, 18)
-        config.setSpacing(12)
+        config.setContentsMargins(20, 16, 20, 16)
+        config.setSpacing(11)
         config_title = QLabel("部署路径")
         config_title.setObjectName("sectionTitle")
         config.addWidget(config_title)
@@ -869,9 +1941,12 @@ class DeployPage(QWidget):
         config.addWidget(self.target)
         runtime_row = QHBoxLayout()
         runtime_caption = QLabel("运行库工具")
-        runtime_caption.setFixedWidth(112)
+        runtime_caption.setMinimumWidth(112)
+        runtime_caption.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         runtime_caption.setObjectName("fieldCaption")
         runtime_display = QLineEdit()
+        runtime_display.setMinimumWidth(0)
+        runtime_display.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         runtime_display.setReadOnly(True)
         runtime_display.setText(
             "已内置 · VODKA 0.9.0 离线安装包（必选 + 全部可选）"
@@ -879,8 +1954,8 @@ class DeployPage(QWidget):
         )
         runtime_display.setCursorPosition(0)
         runtime_display.setToolTip("由 Ling 制作的一键运行库安装包已内置于本软件，无需另行选择。")
-        runtime_row.addWidget(runtime_caption)
-        runtime_row.addWidget(runtime_display, 1)
+        runtime_row.addWidget(runtime_caption, 0, Qt.AlignVCenter)
+        runtime_row.addWidget(runtime_display, 1, Qt.AlignVCenter)
         config.addLayout(runtime_row)
         package_row = QHBoxLayout()
         self.scan_button = QPushButton("扫描全量包")
@@ -889,70 +1964,467 @@ class DeployPage(QWidget):
         self.package_label = QLabel("启动后会自动扫描所有磁盘，查找最新的 VODKA 全量包")
         self.package_label.setObjectName("mutedSmall")
         self.package_label.setWordWrap(True)
-        package_row.addWidget(self.scan_button)
-        package_row.addWidget(self.package_label, 1)
+        self.package_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        package_row.addWidget(self.scan_button, 0, Qt.AlignVCenter)
+        package_row.addWidget(self.package_label, 1, Qt.AlignVCenter)
         config.addLayout(package_row)
+        choice_row = QHBoxLayout()
+        choice_caption = QLabel("选择启动器版本")
+        choice_caption.setMinimumWidth(112)
+        choice_caption.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        choice_caption.setObjectName("fieldCaption")
+        self.launcher_choice = QComboBox()
+        self.launcher_choice.setMinimumWidth(0)
+        self.launcher_choice.setMinimumContentsLength(12)
+        self.launcher_choice.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.launcher_choice.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.launcher_choice.setToolTip("扫描到的所有启动器版本与分支，选哪个就部署哪个")
+        self.launcher_choice.addItem("（扫描后在这里选择要部署的版本）")
+        self._launcher_choices = []
+        self._chosen_package = ""
+        self._chosen_installed_root = ""
+        self.launcher_choice.currentIndexChanged.connect(self._on_launcher_choice_changed)
+        choice_row.addWidget(choice_caption, 0, Qt.AlignVCenter)
+        choice_row.addWidget(self.launcher_choice, 1, Qt.AlignVCenter)
+        config.addLayout(choice_row)
         self.check_button = QPushButton("单独检查当前运行库")
         self.check_button.setProperty("textButton", True)
         self.check_button.clicked.connect(lambda: self.app.open_runtime_check(self.root_path))
         config.addWidget(self.check_button, 0, Qt.AlignLeft)
-        body.addWidget(config_card, 3)
-
         env_card = Card()
-        env = QVBoxLayout(env_card)
-        env.setContentsMargins(18, 18, 18, 18)
-        env_title = QLabel("当前环境")
+        self.env_card = env_card
+        env_card.setMinimumWidth(0)
+        env_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        env_box = QVBoxLayout(env_card)
+        env_box.setContentsMargins(20, 16, 20, 16)
+        env_box.setSpacing(11)
+        env_head = QHBoxLayout()
+        env_title = QLabel("当前环境 // ENV")
         env_title.setObjectName("sectionTitle")
-        env.addWidget(env_title)
-        self.env_labels = {}
-        for key, caption in (("os", "系统"), ("gpu", "显卡"), ("driver", "驱动"), ("ram_gb", "内存"), ("vodka_path", "VODKA")):
-            label = QLabel(f"{caption}：读取中")
-            label.setObjectName("envText")
-            label.setWordWrap(True)
-            env.addWidget(label)
-            self.env_labels[key] = label
+        env_title.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        env_head.addWidget(env_title, 0, Qt.AlignVCenter)
+        env_head.addStretch(1)
         refresh = QPushButton("重新读取环境")
         refresh.setProperty("secondary", True)
-        refresh.clicked.connect(self.refresh_environment)
-        env.addStretch(1)
-        env.addWidget(refresh)
-        body.addWidget(env_card, 2)
-        root.addLayout(body)
+        self.env_refresh_button = refresh
+        self._env_loading = False
+        self._env_cache = None
+        refresh.clicked.connect(lambda: self.refresh_environment(force=True))
+        env_head.addWidget(refresh, 0, Qt.AlignVCenter)
+        env_box.addLayout(env_head)
+        env_strip = QHBoxLayout()
+        self.env_strip = env_strip
+        env_strip.setSpacing(10)
+        self.env_labels = {}
+        for key, caption in (("os", "系统"), ("gpu", "显卡"), ("driver", "驱动"), ("ram_gb", "内存"), ("vodka_path", "VODKA")):
+            cell = QVBoxLayout()
+            cell.setSpacing(2)
+            cap = QLabel(caption)
+            cap.setObjectName("envCaption")
+            label = QLabel("检测中…")
+            label.setObjectName("envText")
+            label.setWordWrap(True)
+            cell.addWidget(cap)
+            cell.addWidget(label)
+            env_strip.addLayout(cell, 2 if key in ("gpu", "vodka_path") else 1)
+            self.env_labels[key] = label
+        env_box.addLayout(env_strip)
+        # HUD 遥测簇（科技主题）：环形表 + 分段条 + 状态 LED，实时数据
+        self.telemetry = QFrame()
+        self.telemetry.setObjectName("telemetryPanel")
+        tele = QVBoxLayout(self.telemetry)
+        tele.setContentsMargins(14, 10, 14, 10)
+        tele.setSpacing(8)
+        tele_row = QHBoxLayout()
+        tele_row.setSpacing(14)
+        self.ring_cpu = RingGauge("CPU 占用")
+        self.ring_ram = RingGauge("内存占用")
+        self.ring_disk = RingGauge("磁盘剩余")
+        tele_row.addWidget(self.ring_cpu)
+        tele_row.addWidget(self.ring_ram)
+        tele_row.addWidget(self.ring_disk)
+        bars = QGridLayout()
+        bars.setSpacing(6)
+        bars.setColumnStretch(2, 1)
+        self.tele_bars = {}
+        self.tele_values = {}
+        for row, (key, caption) in enumerate((("cpu", "CPU"), ("ram", "RAM"), ("disk", "DISK"))):
+            cap = QLabel(caption); cap.setObjectName("envCaption")
+            cap.setFixedWidth(40); cap.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            val = QLabel("--"); val.setObjectName("teleValue")
+            val.setFixedWidth(46); val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            bar = SegmentedBar()
+            bars.addWidget(cap, row, 0, Qt.AlignVCenter)
+            bars.addWidget(val, row, 1, Qt.AlignVCenter)
+            bars.addWidget(bar, row, 2, Qt.AlignVCenter)
+            self.tele_bars[key] = bar
+            self.tele_values[key] = val
+        tele_row.addLayout(bars, 1)
+        bars.setVerticalSpacing(10)
+        leds = QVBoxLayout()
+        leds.setSpacing(5)
+        self.tele_leds = {}
+        for key, caption in (("gpu", "GPU"), ("driver", "DRIVER"), ("vodka", "VODKA"), ("offline", "OFFLINE")):
+            chip = HexChip(caption, "off")
+            chip.setFixedWidth(104)
+            leds.addWidget(chip)
+            self.tele_leds[key] = chip
+        self.tele_leds["offline"].set_state("ok")
+        tele_row.addLayout(leds)
+        tele.addLayout(tele_row)
+        self.sparkline = SparklineWidget()
+        tele.addWidget(self.sparkline)
+        env_box.addWidget(self.telemetry)
+        self._disk_free_pct = None
+        try:
+            backend.psutil.cpu_percent(interval=None)
+        except Exception:
+            pass
+        self._tele_timer = QTimer(self)
+        self._tele_timer.timeout.connect(self.update_telemetry)
+        self._tele_timer.start(2000)
+        QTimer.singleShot(600, self.update_telemetry)
+        left_col.addWidget(config_card, 1)
+        left_col.addWidget(env_card)
+        main_row.addLayout(left_col, 1)
 
-        log_card = Card()
-        log_layout = QVBoxLayout(log_card)
-        log_layout.setContentsMargins(16, 12, 16, 12)
-        log_header = QHBoxLayout()
-        log_title = QLabel("部署日志")
-        log_title.setObjectName("sectionTitle")
-        clear = QPushButton("清空")
-        clear.setProperty("textButton", True)
-        clear.clicked.connect(lambda: self.log.clear())
-        open_logs = QPushButton("打开报告目录")
-        open_logs.setProperty("textButton", True)
-        open_logs.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(app_data_dir() / "logs"))))
-        log_header.addWidget(log_title)
-        log_header.addStretch(1)
-        log_header.addWidget(open_logs)
-        log_header.addWidget(clear)
-        log_layout.addLayout(log_header)
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
-        self.log.setMaximumBlockCount(3000)
-        self.log.setPlaceholderText("部署过程、驱动状态和缺失项会显示在这里。")
-        self.log.setMinimumHeight(130)
-        log_layout.addWidget(self.log)
-        root.addWidget(log_card, 1)
-        (app_data_dir() / "logs").mkdir(exist_ok=True)
+        # 右侧竖向时间线：四步纵排 + 进度钉在底部
+        timeline_card = Card()
+        self.timeline_card = timeline_card
+        timeline_card.setFixedWidth(292)
+        timeline = QVBoxLayout(timeline_card)
+        self.timeline_layout = timeline
+        timeline.setContentsMargins(16, 16, 16, 16)
+        timeline.setSpacing(10)
+        timeline_title = QLabel("部署流程 // PIPELINE")
+        self.timeline_title = timeline_title
+        timeline_title.setObjectName("sectionTitle")
+        timeline.addWidget(timeline_title)
+        self.timeline_divider = CircuitDivider()
+        timeline.addWidget(self.timeline_divider)
+        for index, (number, name, desc) in enumerate((
+            (1, "解压全量包", "自动定位最新版本\n验证启动器文件"),
+            (2, "安装运行库", "内置离线安装包\n自动安装全部组件"),
+            (3, "NVIDIA 优化", "缓存设为无限制\n核验官方驱动状态\nAMD 显卡自动跳过"),
+            (4, "打开启动器并检查", "桌面创建快捷方式\n打开 VODKA 启动器"),
+        )):
+            step = FlowStep(number, name, desc, on_run=lambda checked=False, i=index: self.run_single_step(i))
+            self.steps.append(step)
+            timeline.addWidget(step)
+        timeline.addStretch(1)
+        self.progress = SegmentedProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.setTextVisible(False)
+        self.progress.setMinimumHeight(12)
+        self.progress_ring = RingGauge("部署进度", size=72)
+        self.progress_ring.set_value(0)
+        self.progress_pct = QLabel("0%")
+        self.progress_pct.setObjectName("teleValue")
+        self.progress_text = QLabel("准备就绪")
+        self.progress_text.setObjectName("mutedSmall")
+        self.progress_text.setWordWrap(True)
+        prog_row = QHBoxLayout()
+        prog_row.setSpacing(12)
+        prog_row.addWidget(self.progress_ring)
+        prog_col = QVBoxLayout()
+        prog_col.setSpacing(6)
+        prog_col.addWidget(self.progress_pct)
+        prog_col.addWidget(self.progress)
+        prog_col.addWidget(self.progress_text)
+        prog_row.addLayout(prog_col, 1)
+        timeline.addLayout(prog_row)
+        main_row.addWidget(timeline_card, 0)
+        root.addLayout(main_row, 1)
+
+        # 实用快捷条：打开目录 / Mod 文档 / 复制诊断 / 磁盘空间 / 上次部署
+        utility = Card()
+        self.utility = utility
+        utility.setObjectName("utilityBar")
+        util_row = QHBoxLayout(utility)
+        util_row.setContentsMargins(14, 8, 14, 8)
+        util_row.setSpacing(8)
+        util_caption = QLabel("快捷 // TOOLS")
+        util_caption.setObjectName("envCaption")
+        util_caption.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        util_row.addWidget(util_caption, 0, Qt.AlignVCenter)
+        for text, handler, tooltip in (
+            ("打开部署目录", self.open_target_dir, ""),
+            ("打开启动器目录", self.open_launcher_dir, ""),
+            ("桌面快捷方式", self.place_desktop_shortcuts,
+             "一键在桌面放置启动器与部署助手快捷方式（启动器带分支+版本名，旧快捷方式自动清理）"),
+            ("打开 Mod 文档", lambda: QDesktopServices.openUrl(QUrl(MOD_DOC_URL)), ""),
+            ("复制诊断信息", self.copy_diagnostics, ""),
+        ):
+            btn = QPushButton(text)
+            btn.setProperty("utility", True)
+            btn.setCursor(Qt.PointingHandCursor)
+            if tooltip:
+                btn.setToolTip(tooltip)
+            if text == "桌面快捷方式":
+                self.shortcut_button = btn
+            btn.clicked.connect(handler)
+            util_row.addWidget(btn)
+        util_row.addStretch(1)
+        self.disk_label = QLabel("磁盘剩余：读取中")
+        self.disk_label.setObjectName("diskInfo")
+        self.disk_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        util_row.addWidget(self.disk_label, 0, Qt.AlignVCenter)
+        self.last_deploy_label = QLabel("")
+        self.last_deploy_label.setObjectName("diskInfo")
+        self.last_deploy_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        util_row.addWidget(self.last_deploy_label, 0, Qt.AlignVCenter)
+        root.addWidget(utility)
+        self.target.edit.textChanged.connect(lambda _t: self.refresh_disk_space())
+        self.refresh_disk_space()
+        self.refresh_last_deploy()
+
+        # 底部日志抽屉条：本页独立日志（复制/清空）
+        self.log_panel = PageLogPanel("部署日志 // LOG", "部署过程、驱动状态和缺失项会显示在这里；报错时点「复制日志」发给作者排查。", height=96)
+        self.log = self.log_panel.log
+        root.addWidget(self.log_panel)
         QTimer.singleShot(500, self.auto_locate_packages)
 
+    def set_layout_theme(self, theme):
+        """Rebuild deploy page arrangement per theme; widgets/state preserved."""
+        classic = theme == "classic"
+        _clear_layout(self.root_layout)
+        _clear_layout(self.timeline_layout)
+        blocks = [self.page_title, self.hero, self.summary, self.config_card,
+                  self.env_card, self.timeline_card, self.utility, self.log_panel,
+                  self.timeline_title, self.timeline_divider, self.progress,
+                  self.progress_text, self.progress_ring, self.progress_pct] + list(self.steps)
+        for w in blocks:
+            w.setParent(self)
+        root = self.root_layout
+        root.addWidget(self.page_title); self.page_title.show()
+        if classic:
+            # Classic: hero banner full width, 4 steps horizontal, path|env two columns, log bottom
+            root.addWidget(self.hero); self.hero.show()
+            root.addWidget(self.summary)
+            steps_row = QHBoxLayout(); steps_row.setSpacing(12)
+            for step in self.steps:
+                step.set_layout_theme("classic")
+                steps_row.addWidget(step, 1); step.show(); step.run_button.show()
+            root.addLayout(steps_row)
+            prog_row = QHBoxLayout(); prog_row.setSpacing(12)
+            prog_row.addWidget(self.progress, 1); self.progress.show()
+            prog_row.addWidget(self.progress_text); self.progress_text.show()
+            root.addLayout(prog_row)
+            mid = QHBoxLayout(); mid.setSpacing(14)
+            mid.addWidget(self.config_card, 3); self.config_card.show()
+            self.env_strip.setDirection(QBoxLayout.TopToBottom)
+            mid.addWidget(self.env_card, 2); self.env_card.show()
+            root.addLayout(mid, 1)
+            self.timeline_card.hide(); self.timeline_title.hide()
+            self.timeline_divider.hide(); self.progress_ring.hide(); self.progress_pct.hide()
+            self.telemetry.hide()
+            root.addWidget(self.utility); self.utility.show()
+            self.log_panel.log.setFixedHeight(120)
+            root.addWidget(self.log_panel); self.log_panel.show()
+        else:
+            # Tech: command panel left, right vertical timeline, log drawer
+            main_row = QHBoxLayout(); main_row.setSpacing(14)
+            left_col = QVBoxLayout(); left_col.setSpacing(12)
+            left_col.addWidget(self.hero); self.hero.show()
+            left_col.addWidget(self.summary)
+            left_col.addWidget(self.config_card, 1); self.config_card.show()
+            self.env_strip.setDirection(QBoxLayout.LeftToRight)
+            left_col.addWidget(self.env_card); self.env_card.show()
+            main_row.addLayout(left_col, 1)
+            self.timeline_layout.addWidget(self.timeline_title); self.timeline_title.show()
+            self.timeline_layout.addWidget(self.timeline_divider); self.timeline_divider.show()
+            self.telemetry.show(); self.update_telemetry()
+            for step in self.steps:
+                step.set_layout_theme("tech")
+                self.timeline_layout.addWidget(step); step.show(); step.run_button.show()
+            self.timeline_layout.addStretch(1)
+            prog_row = QHBoxLayout(); prog_row.setSpacing(12)
+            prog_row.addWidget(self.progress_ring); self.progress_ring.show()
+            prog_col = QVBoxLayout(); prog_col.setSpacing(6)
+            prog_col.addWidget(self.progress_pct); self.progress_pct.show()
+            prog_col.addWidget(self.progress); self.progress.show()
+            prog_col.addWidget(self.progress_text); self.progress_text.show()
+            prog_row.addLayout(prog_col, 1)
+            self.timeline_layout.addLayout(prog_row)
+            main_row.addWidget(self.timeline_card, 0); self.timeline_card.show()
+            root.addLayout(main_row, 1)
+            root.addWidget(self.utility); self.utility.show()
+            self.log_panel.log.setFixedHeight(96)
+            root.addWidget(self.log_panel); self.log_panel.show()
+        if self.summary.text():
+            self.summary.show()
+
+    # ------------------------------------------------------------------ 实用快捷功能
+    def _open_dir(self, path, label):
+        target = Path(str(path or "")).expanduser()
+        if target.is_file():
+            target = target.parent
+        if not str(target) or not target.is_dir():
+            QMessageBox.information(self, label, f"目录还不存在：{target or '未定位'}")
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+
+    def open_target_dir(self):
+        self._open_dir(self.target.text(), "打开部署目录")
+
+    def open_launcher_dir(self):
+        path = str(self.root_path) if self.root_path else self.env_labels.get("vodka_path").text() if "vodka_path" in self.env_labels else ""
+        if not path or path in ("读取中", "未检测到"):
+            detected = backend.detect_existing_install()
+            path = str(detected) if detected else self.target.text()
+        self._open_dir(path, "打开启动器目录")
+
+    def _shortcut_launcher_root(self):
+        """「桌面快捷方式」按钮用的当前 VODKA 目录：已部署目录 → 启动器配置
+        检测 → 环境检测路径 → 安装目标目录里找；都无效返回 None。"""
+        env_path = ""
+        label = self.env_labels.get("vodka_path") if hasattr(self, "env_labels") else None
+        if label is not None:
+            env_path = label.text().strip()
+            if env_path in ("读取中", "未检测到"):
+                env_path = ""
+        candidates = [
+            str(self.root_path) if self.root_path else "",
+            backend.detect_existing_install() or "",
+            env_path,
+            self.target.text().strip(),
+        ]
+        for candidate in candidates:
+            if not candidate:
+                continue
+            path = Path(candidate).expanduser()
+            if path.is_file():
+                path = path.parent
+            if not path.is_dir():
+                continue
+            if vodka_layout.is_install_dir(path):
+                return path.resolve()
+            try:
+                found = Path(backend.find_vodka_root(path))
+            except Exception:
+                continue
+            if vodka_layout.is_install_dir(found):
+                return found.resolve()
+        return None
+
+    def place_desktop_shortcuts(self):
+        """快捷条「桌面快捷方式」：一次在桌面放置启动器 + 部署助手两个快捷方式。"""
+        button = getattr(self, "shortcut_button", None)
+        if button is not None:
+            button.setEnabled(False)
+        try:
+            root = self._shortcut_launcher_root()
+            result = backend.create_both_desktop_shortcuts(
+                sys.executable, APP_VERSION, root=root,
+                app_is_frozen=bool(getattr(sys, "frozen", False)))
+        except Exception as exc:
+            self.append_log(f"桌面快捷方式放置失败：{human_error(exc)}")
+            QMessageBox.warning(self, "桌面快捷方式", f"放置失败：{human_error(exc)}")
+            return
+        finally:
+            if button is not None:
+                button.setEnabled(True)
+        launcher = result.get("launcher") or {}
+        app_shortcut = result.get("app") or {}
+        lines = []
+        if launcher.get("ok"):
+            self.append_log(
+                f"桌面快捷方式：启动器已放置：{launcher['shortcut']} → 目标 {launcher.get('target', '')}")
+            lines.append(f"启动器快捷方式：{launcher['shortcut']}")
+        else:
+            self.append_log(f"桌面快捷方式：启动器未放置：{launcher.get('error', '未知原因')}")
+            lines.append(f"启动器快捷方式未放置：{launcher.get('error', '未知原因')}")
+        if app_shortcut.get("ok"):
+            self.append_log(
+                f"桌面快捷方式：部署助手已放置：{app_shortcut['shortcut']} → 目标 {app_shortcut.get('target', '')}")
+            lines.append(f"部署助手快捷方式：{app_shortcut['shortcut']}")
+        else:
+            self.append_log(f"桌面快捷方式：部署助手未放置：{app_shortcut.get('error', '未知原因')}")
+            lines.append(f"部署助手快捷方式未放置：{app_shortcut.get('error', '未知原因')}")
+        if result.get("ok"):
+            self.app.top_status.setText("桌面快捷方式已放置")
+            QMessageBox.information(self, "桌面快捷方式", "\n".join(lines))
+        else:
+            self.app.top_status.setText("桌面快捷方式部分未放置")
+            QMessageBox.warning(self, "桌面快捷方式", "\n".join(lines))
+
+    def refresh_disk_space(self):
+        try:
+            text = self.target.text().strip() or str(Path.home())
+            probe = Path(text)
+            while not probe.exists() and probe.parent != probe:
+                probe = probe.parent
+            usage = shutil.disk_usage(str(probe))
+            free_gb = usage.free / (1024 ** 3)
+            total_gb = usage.total / (1024 ** 3)
+            drive = probe.drive or str(probe)
+            self.disk_label.setText(f"磁盘 {drive} 剩余 {free_gb:.1f} / {total_gb:.0f} GB")
+            self._disk_free_pct = (usage.free / usage.total * 100) if usage.total else None
+            self.disk_label.setProperty("low", free_gb < 20)
+            self.disk_label.style().unpolish(self.disk_label)
+            self.disk_label.style().polish(self.disk_label)
+        except Exception:
+            self.disk_label.setText("磁盘剩余：未知")
+
+    def refresh_last_deploy(self):
+        last = str(QSettings(ORG_NAME, APP_NAME).value("last_deploy_time", "") or "")
+        self.last_deploy_label.setText(f"上次部署：{last}" if last else "上次部署：暂无记录")
+
+    def copy_diagnostics(self):
+        lines = [f"{APP_NAME} v{APP_VERSION}", f"时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"]
+        captions = {"os": "系统", "gpu": "显卡", "driver": "驱动", "ram_gb": "内存", "vodka_path": "VODKA"}
+        for key, caption in captions.items():
+            label = self.env_labels.get(key)
+            lines.append(f"{caption}：{label.text() if label else '未知'}")
+        lines.append(f"全量包文件夹：{self.source.text()}")
+        lines.append(f"安装目标目录：{self.target.text()}")
+        lines.append(self.disk_label.text())
+        lines.append(self.last_deploy_label.text())
+        QApplication.clipboard().setText("\n".join(lines))
+        self.append_log("诊断信息已复制到剪贴板，可直接粘贴发给作者/群友排查。")
+        self.app.top_status.setText("诊断信息已复制")
+
     def append_log(self, text):
-        stamp = datetime.now().strftime("%H:%M:%S")
-        self.log.appendPlainText(f"[{stamp}] {text}")
+        self.log_panel.append_log(text)
 
     def set_progress(self, value, text):
         self.progress.setValue(value)
         self.progress_text.setText(text)
+        if hasattr(self, "progress_ring"):
+            self.progress_ring.set_value(value)
+            self.progress_pct.setText(f"{int(value)}%")
+
+    def update_telemetry(self):
+        """HUD 遥测刷新：CPU/RAM 实时、磁盘剩余、GPU/驱动/VODKA LED。"""
+        if not hasattr(self, "tele_bars") or not _is_tech():
+            return
+        try:
+            cpu = backend.psutil.cpu_percent(interval=None)
+            ram = backend.psutil.virtual_memory().percent
+        except Exception:
+            cpu = ram = None
+        disk = getattr(self, "_disk_free_pct", None)
+        self.tele_bars["cpu"].set_value(cpu)
+        self.tele_bars["ram"].set_value(ram)
+        self.tele_bars["disk"].set_value(disk, invert=True)
+        for _key, _val in (("cpu", cpu), ("ram", ram), ("disk", disk)):
+            _text = "--" if _val is None else f"{_val:.0f}%"
+            if self.tele_values[_key].text() != _text:
+                self.tele_values[_key].setText(_text)
+        self.ring_cpu.set_value(cpu)
+        self.ring_ram.set_value(ram)
+        self.ring_disk.set_value(disk, invert=True)
+        self.sparkline.push(cpu, ram)
+        def _led(key, label_key):
+            text = self.env_labels.get(label_key).text() if label_key in self.env_labels else ""
+            self.tele_leds[key].set_state(
+                "ok" if text and text not in ("未检测到", "检测中…", "检测超时", "未知") else "off")
+        _led("gpu", "gpu"); _led("driver", "driver"); _led("vodka", "vodka_path")
+        try:
+            self.app.rail_leds["gpu"].set_state(self.tele_leds["gpu"]._state)
+        except Exception:
+            pass
 
     def set_step(self, index, state):
         if 0 <= index < len(self.steps):
@@ -970,6 +2442,9 @@ class DeployPage(QWidget):
             step.set_state("waiting")
         self.progress.setValue(0)
         self.progress_text.setText("准备中")
+        if hasattr(self, "progress_ring"):
+            self.progress_ring.set_value(0)
+            self.progress_pct.setText("0%")
 
     # ------------------------------------------------------------------ 四步单独执行
 
@@ -1001,7 +2476,7 @@ class DeployPage(QWidget):
             try:
                 for child in target.iterdir():
                     try:
-                        if child.is_dir() and vodka_layout.has_launcher(child):
+                        if child.is_dir() and vodka_layout.is_install_dir(child):
                             candidates.append(child.resolve())
                     except OSError:
                         continue
@@ -1042,7 +2517,7 @@ class DeployPage(QWidget):
                     pass
         if self.root_path and Path(self.root_path).is_dir():
             return Path(self.root_path).resolve()
-        raise RuntimeError("还没有可用的 VODKA 目录：请先单独执行第 1 步“解压全量包”，或在上方选择已安装的 VODKA 目录。")
+        raise RuntimeError("还没有可用的 VODKA / LMB 目录：请先单独执行第 1 步“解压全量包”，或在上方选择已安装的目录。")
 
     def _installed_version_text(self, root):
         return backend.installed_version_text(root)
@@ -1102,7 +2577,7 @@ class DeployPage(QWidget):
         )
         packages = [Path(path) for path in found]
         if not packages:
-            raise RuntimeError("已扫描所有本地磁盘，未找到 VODKA 全量包。请放入官方 vodka-win64 ZIP/7Z/RAR，或第三方分支（如 vodka-continued）全量包。")
+            raise RuntimeError("已扫描所有本地磁盘，未找到 VODKA / LMB 全量包。请放入官方 vodka-win64、第三方分支（如 vodka-continued）或 LMB 全量包 ZIP/7Z/RAR。")
         package = packages[0]
         self._located_package_folder = str(package.parent)
         self._located_package_name = package.name
@@ -1114,12 +2589,26 @@ class DeployPage(QWidget):
             install_target = package.parent
             ctx.write_log(f"安装目标：全量包所在文件夹（本体文件夹）{install_target}")
         ctx.set_progress(20, "解压并验证全量包")
+        before_root = vodka_layout.resolve_install_root(install_target) or install_target
+        before_pairs = backend.snapshot_launcher_pairs(before_root)
         install_root = backend.extract_package(package, install_target, log=ctx.write_log)
         version = backend._package_version(package, Path(install_root))
         ctx.write_log(f"全量包验证通过：{install_root}（VODKA 启动器版本 v{version}）")
+        pair = backend.resolve_deployed_pair(install_root, package, before_pairs)
+        shortcut = ""
+        if pair:
+            backend.sync_launcher_config(install_root, pair[0], log=ctx.write_log)
+            try:
+                info = backend.create_desktop_shortcut_info(
+                    install_root, version=version, launcher_name=pair[1])
+                shortcut = info["shortcut"]
+                ctx.write_log(f"已在桌面创建对应版本启动器快捷方式：{shortcut} → 目标 {info['target']}，工作目录 {info['working_dir']}")
+            except Exception as exc:
+                ctx.write_log("桌面快捷方式创建失败：" + str(exc))
         ctx.set_progress(100, "第 1 步完成")
         return {"root": str(install_root), "package": str(package), "version": version,
-                "target": str(install_target), "folder": str(package.parent)}
+                "target": str(install_target), "folder": str(package.parent),
+                "shortcut": shortcut, "launcher": pair[1] if pair else ""}
 
     def _single_done_extract(self, result):
         root = Path(result["root"])
@@ -1135,8 +2624,10 @@ class DeployPage(QWidget):
             QSettings(ORG_NAME, APP_NAME).setValue("target", str(result["target"]))
         self.app.modifier_page.adopt_root(str(root))
         self.app.runtime_page.set_root(str(root))
+        shortcut_line = f"桌面快捷方式：{result['shortcut']}。" if result.get("shortcut") else ""
         self.set_summary(
             f"第 1 步已完成：已解压 {Path(result['package']).name} 到 {root}（VODKA 启动器 v{result['version']}）。"
+            f"{shortcut_line}"
             "接下来可点第 2 步“单独执行”安装运行库，或直接点“开始一键部署”。", True)
         self.append_log(f"第 1 步已完成：{root}")
 
@@ -1157,10 +2648,15 @@ class DeployPage(QWidget):
         self.progress.setValue(100)
         self.progress_text.setText("第 2 步完成")
         self.app.runtime_page.set_root(str(root))
-        self.set_summary(f"第 2 步已完成：内置运行库（必选 + 全部可选）已安装并校验，目录 {root}。", True)
+        self.set_summary(f"第 2 步已完成：运行库处理完成（LMB 为关键文件检查，VODKA 专属运行库不适用），目录 {root}。", True)
         self.append_log(f"第 2 步已完成：内置运行库已安装到 {root}")
 
     def _single_task_nvidia(self, ctx):
+        if backend.detect_gpu_vendor() == "amd":
+            ctx.write_log("检测到 AMD 显卡，跳过第 3 步 NVIDIA 优化。"
+                          "备注：AMD 驱动需要手动去 AMD 官网下载更新；不想更新可直接跳过本步。")
+            ctx.set_progress(100, "第 3 步已跳过（AMD 显卡）")
+            return {"page": "AMD 显卡，已跳过第 3 步；驱动请手动去 AMD 官网下载更新，不想更新可直接跳过"}
         ctx.write_log("单独执行第 3 步：NVIDIA 优化")
         ctx.set_progress(10, "设置着色器缓存为无限制")
         ctx.write_log("通过 NVIDIA 官方 NVAPI 设置着色器缓存")
@@ -1183,21 +2679,24 @@ class DeployPage(QWidget):
         self.append_log("第 3 步已完成：NVIDIA 优化（着色器缓存无限制 + 打开 NVIDIA App 驱动页）")
 
     def _single_task_launcher(self, ctx):
-        ctx.write_log("单独执行第 4 步：打开 VODKA 启动器并检查运行库")
+        ctx.write_log("单独执行第 4 步：打开启动器并检查运行库")
         root = self._resolve_install_root()
         self.root_path = root
         version = self._installed_version_text(root)
-        ctx.write_log(f"目标 VODKA 目录：{root}（启动器版本 v{version}）")
-        ctx.set_progress(10, "在桌面创建 VODKA 启动器快捷方式")
+        ctx.write_log(f"目标目录：{root}（启动器版本 v{version}）")
+        ctx.set_progress(10, "在桌面创建启动器快捷方式")
         shortcut = ""
+        launcher_name = ""
         try:
-            shortcut = backend.create_desktop_shortcut(root, version=version)
-            ctx.write_log(f"已在桌面创建快捷方式（VODKA 启动器 v{version}）：{shortcut}")
+            info = backend.create_desktop_shortcut_info(root, version=version)
+            shortcut = info["shortcut"]
+            launcher_name = info.get("launcher", "")
+            ctx.write_log(f"已在桌面创建对应版本启动器快捷方式：{shortcut} → 目标 {info['target']}，工作目录 {info['working_dir']}")
         except Exception as exc:
             ctx.write_log("桌面快捷方式创建失败：" + str(exc))
-        ctx.set_progress(35, "打开 VODKA 启动器（不启动游戏）")
-        launcher = Path(backend.launch_vodka(root))
-        ctx.write_log(f"已打开 VODKA 启动器 {launcher.name}（只打开启动器，不自动启动游戏）")
+        ctx.set_progress(35, "打开启动器（不启动游戏）")
+        launcher = Path(backend.launch_vodka(root, launcher_name=launcher_name))
+        ctx.write_log(f"已打开启动器 {launcher.name}（只打开启动器，不自动启动游戏）")
         ctx.set_progress(55, "检查运行库并生成缺失清单")
         report = runtime_check.check_runtimes(root)
         self.last_report = report
@@ -1229,13 +2728,55 @@ class DeployPage(QWidget):
         self.set_summary(text, report["passed"])
         self.append_log(f"第 4 步已完成：检查报告 {result['report_path']}")
 
-    def refresh_environment(self):
-        self.app.run_task(
-            lambda ctx: backend.get_system_info(),
-            on_done=self.show_environment,
-            busy_text="正在读取系统环境",
-            log_to_deploy=False,
-        )
+    def refresh_environment(self, force=False):
+        # 独立后台线程读取，不走 run_task：不占忙碌状态、不阻塞界面、可重复点（防重入）
+        if getattr(self, "_env_loading", False):
+            return
+        if self._env_cache is not None and not force:
+            self.show_environment(self._env_cache)
+            return
+        self._env_loading = True
+        self.env_refresh_button.setEnabled(False)
+        self.env_refresh_button.setText("检测中…")
+        for label in self.env_labels.values():
+            if label.text() in ("", "读取中", "未检测到"):
+                label.setText("检测中…")
+        worker = Worker(lambda ctx: backend.get_system_info(force=force), self)
+        self._env_worker = worker
+        # 看门狗：12 秒没回来先把界面放开，避免看起来卡死
+        QTimer.singleShot(12000, lambda: self._env_timeout(worker))
+        worker.succeeded.connect(lambda info: self._env_done(worker, info))
+        worker.failed.connect(lambda message: self._env_failed(worker, message))
+        worker.start()
+
+    def _env_release(self, worker):
+        if getattr(self, "_env_worker", None) is not worker:
+            return False
+        self._env_worker = None
+        self._env_loading = False
+        self.env_refresh_button.setEnabled(True)
+        self.env_refresh_button.setText("重新读取环境")
+        return True
+
+    def _env_done(self, worker, info):
+        if self._env_release(worker):
+            self._env_cache = info
+            self.show_environment(info)
+            self.append_log("当前环境读取完成。")
+
+    def _env_failed(self, worker, message):
+        if self._env_release(worker):
+            for label in self.env_labels.values():
+                label.setText("未检测到")
+            self.append_log(f"当前环境读取失败：{message}")
+
+    def _env_timeout(self, worker):
+        if getattr(self, "_env_worker", None) is worker and self._env_loading:
+            self._env_release(worker)
+            for label in self.env_labels.values():
+                if label.text() == "检测中…":
+                    label.setText("检测超时")
+            self.append_log("当前环境读取超时（12 秒），已放开界面；可点「重新读取环境」重试。")
 
     def show_environment(self, info):
         captions = {"os": "系统", "gpu": "显卡", "driver": "驱动", "ram_gb": "内存", "vodka_path": "VODKA"}
@@ -1243,16 +2784,17 @@ class DeployPage(QWidget):
             value = info.get(key) or "未检测到"
             if key == "ram_gb" and value != "未检测到":
                 value = f"{value} GB"
-            label.setText(f"{captions[key]}：{value}")
+            label.setText(str(value))
         if info.get("vodka_path") and not self.root_path:
             self.root_path = Path(info["vodka_path"])
         if info.get("vodka_path"):
             self.apply_detected_target(info["vodka_path"])
+        self.update_telemetry()
 
     def _is_vodka_target(self, path_text):
         if not path_text:
             return False
-        return vodka_layout.is_vodka_dir(Path(path_text))
+        return vodka_layout.is_install_dir(Path(path_text))
 
     def _set_target_text(self, value):
         self._setting_target = True
@@ -1315,13 +2857,14 @@ class DeployPage(QWidget):
     def apply_scan_result(self, packages, automatic=False):
         if not packages:
             if automatic:
-                self.package_label.setText("未自动找到 VODKA 全量包：可点“扫描全量包”重试，或手动选择文件夹")
+                self.package_label.setText("未自动找到 VODKA / LMB 全量包：可点“扫描全量包”重试，或手动选择文件夹")
                 self.append_log("已扫描所有本地磁盘，未找到 VODKA 全量包。")
             else:
                 self.package_label.setText("未找到 VODKA 全量包（已扫描所有本地磁盘）")
                 self.append_log("扫描完成：所有本地磁盘均未找到 VODKA 全量包。")
                 QMessageBox.warning(self, "未找到 VODKA 全量包", "已扫描所有本地磁盘，仍未找到 VODKA 全量包。\n请确认已下载官方 vodka-win64 ZIP/7Z/RAR（文件名或所在文件夹带版本号），或手动选择全量包所在文件夹。")
             return
+        self._populate_launcher_choices(packages)
         newest = Path(packages[0])
         folder = str(newest.parent)
         self._syncing_paths = True
@@ -1344,6 +2887,43 @@ class DeployPage(QWidget):
         self.package_label.setToolTip("找到的全量包（最新在前）：\n" + "\n".join(str(item) for item in packages[:8]))
         self.set_progress(100, "已找到最新全量包")
 
+    def _populate_launcher_choices(self, packages):
+        self._launcher_choices = backend.list_launcher_choices(packages)
+        self.launcher_choice.blockSignals(True)
+        self.launcher_choice.clear()
+        if self._launcher_choices:
+            for choice in self._launcher_choices:
+                self.launcher_choice.addItem(choice["label"])
+            self.launcher_choice.setCurrentIndex(0)
+        else:
+            self.launcher_choice.addItem("（未扫描到启动器）")
+        self.launcher_choice.blockSignals(False)
+        if self._launcher_choices:
+            self._on_launcher_choice_changed(0)
+            self.append_log(f"已列出 {len(self._launcher_choices)} 个启动器版本供选择（分支+版本见下拉框）。")
+
+    def _on_launcher_choice_changed(self, index):
+        if index < 0 or index >= len(self._launcher_choices):
+            return
+        choice = self._launcher_choices[index]
+        if choice["kind"] == "package":
+            self._chosen_package = choice["path"]
+            self._chosen_installed_root = ""
+            folder = str(Path(choice["path"]).parent)
+            self._syncing_paths = True
+            try:
+                self.source.setText(folder)
+            finally:
+                self._syncing_paths = False
+            self.apply_package_folder_target(folder)
+            self.package_label.setText(f"已选择：{choice['branch']} v{choice['version']}（{Path(choice['path']).name}）")
+        else:
+            self._chosen_package = ""
+            self._chosen_installed_root = choice["path"]
+            self._set_target_text(choice["path"])
+            self.package_label.setText(f"已选择已安装版本：{choice['branch']} — {choice['path']}")
+        self.append_log(f"选择部署：{choice['label']}")
+
     def _scan_task(self, ctx, current_folder, with_log=False):
         packages = backend.scan_vodka_packages(
             extra_folders=[current_folder] if current_folder else (),
@@ -1358,7 +2938,7 @@ class DeployPage(QWidget):
             return
         self._scan_running = True
         self.scan_button.setEnabled(False)
-        self.package_label.setText("正在扫描所有磁盘，查找最新的 VODKA 全量包……")
+        self.package_label.setText("正在扫描所有磁盘，查找最新的 VODKA / LMB 全量包……")
         current_folder = self.source.text().strip()
 
         def task(ctx):
@@ -1383,7 +2963,7 @@ class DeployPage(QWidget):
             return
         self._scan_running = True
         self.scan_button.setEnabled(False)
-        self.package_label.setText("正在扫描所有磁盘，查找最新的 VODKA 全量包……")
+        self.package_label.setText("正在扫描所有磁盘，查找最新的 VODKA / LMB 全量包……")
         self.set_progress(2, "正在扫描所有磁盘")
         current_folder = self.source.text().strip()
 
@@ -1417,11 +2997,34 @@ class DeployPage(QWidget):
         return source_text, target, None
 
     def start_deploy(self):
+        if backend.detect_gpu_vendor() == "amd":
+            box = QMessageBox(self)
+            box.setWindowTitle("AMD 显卡驱动提醒")
+            box.setText(
+                "检测到 AMD 显卡。\n\n"
+                "第 3 步 NVIDIA 优化会自动跳过。AMD 驱动需要你自己检查版本并手动更新："
+                "请去 AMD 官网下载最新驱动，更新后再部署更稳。\n"
+                "不想更新也可以直接继续部署。")
+            open_button = box.addButton("打开 AMD 官网驱动页", QMessageBox.ActionRole)
+            continue_button = box.addButton("继续部署", QMessageBox.AcceptRole)
+            box.addButton("取消", QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is open_button:
+                QDesktopServices.openUrl(QUrl("https://www.amd.com/zh-cn/support/download/drivers.html"))
+                return
+            if box.clickedButton() is not continue_button:
+                return
         try:
             source, target, tool = self.validate_inputs()
         except Exception as exc:
             QMessageBox.warning(self, "无法开始", human_error(exc))
             return
+        chosen = confirm_dir_matches_launcher(self, target, "部署")
+        if chosen is None:
+            return
+        if not _same_dir(chosen, target):
+            target = Path(chosen)
+            self._set_target_text(str(target)) if hasattr(self, "_set_target_text") else None
         if target.exists() and any(target.iterdir()):
             if self._is_vodka_target(str(target)):
                 confirm_title = "确认部署到原 VODKA 目录"
@@ -1450,6 +3053,9 @@ class DeployPage(QWidget):
         self._located_package_name = ""
         self.reset_steps()
         self.set_summary("", False)
+        QSettings(ORG_NAME, APP_NAME).setValue("last_deploy_time", datetime.now().strftime("%Y-%m-%d %H:%M"))
+        self.refresh_last_deploy()
+        self.refresh_disk_space()
         self.start_button.setEnabled(False)
         self._set_step_buttons_enabled(False)
         self.hero_subtitle.setText("部署进行中，请勿关闭软件")
@@ -1466,6 +3072,9 @@ class DeployPage(QWidget):
             )
             packages = [Path(path) for path in found]
             package = packages[0] if packages else None
+            if self._chosen_package and Path(self._chosen_package).is_file():
+                package = Path(self._chosen_package)
+                ctx.write_log(f"按所选版本部署：{package}")
             existing = self._find_existing_extracted(str(target))
             skip_extract = False
             if existing:
@@ -1480,6 +3089,7 @@ class DeployPage(QWidget):
                         # 目标本身就是 VODKA 目录但名字没版本号时按原目录处理：仍然解压更新
                         skip_extract = not is_target_root
             install_target = target
+            deployed_pair = None
             if skip_extract:
                 install_root = str(existing_root)
                 version = existing_version_text
@@ -1496,7 +3106,7 @@ class DeployPage(QWidget):
                 ctx.set_step(0, "skipped")
             else:
                 if package is None:
-                    raise RuntimeError("已扫描所有本地磁盘，未找到 VODKA 全量包，也没有找到已解压好的 VODKA 目录。请放入官方 vodka-win64 或第三方分支（如 vodka-continued）的 ZIP/7Z/RAR 全量包。")
+                    raise RuntimeError("已扫描所有本地磁盘，未找到 VODKA / LMB 全量包，也没有找到已解压好的目录。请放入官方 vodka-win64、第三方分支（如 vodka-continued）或 LMB 的 ZIP/7Z/RAR 全量包。")
                 self._located_package_folder = str(package.parent)
                 self._located_package_name = package.name
                 if len(packages) > 1:
@@ -1506,40 +3116,67 @@ class DeployPage(QWidget):
                     install_target = package.parent
                     ctx.write_log(f"安装目标：全量包所在文件夹（本体文件夹）{install_target}")
                 ctx.set_progress(8, "解压并验证全量包")
+                before_root = (existing[0] if existing else
+                               vodka_layout.resolve_install_root(install_target) or install_target)
+                before_pairs = backend.snapshot_launcher_pairs(before_root)
                 install_root = backend.extract_package(package, install_target, log=ctx.write_log)
                 self.root_path = install_root
                 ctx.write_log(f"全量包验证通过：{install_root}")
                 version = backend._package_version(package, Path(install_root))
                 ctx.write_log(f"VODKA 启动器版本：v{version}")
+                # 刚解压的包是哪一分支以包本身/新落地文件为准（RAR 预检拿不到时靠解压前后对比），
+                # 不能用覆盖后目录的启发式，否则官方包覆盖 Continued 目录会指回 Continued。
+                deployed_pair = backend.resolve_deployed_pair(install_root, package, before_pairs)
+                if deployed_pair:
+                    backend.sync_launcher_config(install_root, deployed_pair[0], log=ctx.write_log)
                 ctx.set_step(0, "ok")
 
+            is_lmb = vodka_layout.is_lmb_dir(install_root)
             ctx.set_step(1, "running")
             ctx.set_progress(28, "释放并安装内置离线运行库")
-            ctx.write_log("第二步：使用内置一键运行库工具，安装必选及全部可选组件")
+            if is_lmb:
+                ctx.write_log("第二步：LMB 不适用 VODKA 内置离线运行库，改为 LMB 关键文件完整性检查")
+            else:
+                ctx.write_log("第二步：使用内置一键运行库工具，安装必选及全部可选组件")
             backend.install_runtimes(install_root, tool=tool, log=ctx.write_log)
-            ctx.set_step(1, "ok")
+            ctx.set_step(1, "ok" if not is_lmb else "skipped")
 
-            ctx.set_step(2, "running")
-            ctx.set_progress(58, "设置着色器缓存为无限制")
-            ctx.write_log("第三步：通过 NVIDIA 官方 NVAPI 设置着色器缓存")
-            cache = nvapi.set_shader_cache_unlimited()
-            ctx.write_log(f"着色器缓存已验证：开启，无限制（0x{cache['after']['size']:08X}）")
-            ctx.set_progress(69, "直接打开 NVIDIA App 驱动页")
-            ctx.write_log("第三步：不检查驱动更新，直接打开 NVIDIA App 驱动页")
-            opened, where = open_nvidia_driver_entry(ctx)
-            ctx.set_step(2, "ok")
+            if is_lmb:
+                ctx.write_log("第三步：NVIDIA 优化为 VODKA 流程，LMB 跳过；首次打开 LMB 启动器完成 Prepare to Play。")
+                ctx.set_progress(69, "LMB 跳过第 3 步")
+                ctx.set_step(2, "skipped")
+            elif backend.detect_gpu_vendor() == "amd":
+                ctx.write_log("第三步：检测到 AMD 显卡，直接跳过 NVIDIA 优化，进入第四步。"
+                              "备注：AMD 驱动需要手动去 AMD 官网下载更新；不想更新可直接跳过第三步。")
+                ctx.set_progress(69, "AMD 显卡，跳过第 3 步")
+                ctx.set_step(2, "skipped")
+            else:
+                ctx.set_step(2, "running")
+                ctx.set_progress(58, "设置着色器缓存为无限制")
+                ctx.write_log("第三步：通过 NVIDIA 官方 NVAPI 设置着色器缓存")
+                cache = nvapi.set_shader_cache_unlimited()
+                ctx.write_log(f"着色器缓存已验证：开启，无限制（0x{cache['after']['size']:08X}）")
+                ctx.set_progress(69, "直接打开 NVIDIA App 驱动页")
+                ctx.write_log("第三步：不检查驱动更新，直接打开 NVIDIA App 驱动页")
+                opened, where = open_nvidia_driver_entry(ctx)
+                ctx.set_step(2, "ok")
 
             ctx.set_step(3, "running")
-            ctx.set_progress(82, "在桌面创建 VODKA 启动器快捷方式")
+            ctx.set_progress(82, "在桌面创建启动器快捷方式")
             shortcut = ""
+            launcher_name = deployed_pair[1] if deployed_pair else ""
             try:
-                shortcut = backend.create_desktop_shortcut(install_root, version=version)
-                ctx.write_log(f"已在桌面创建快捷方式（VODKA 启动器 v{version}）：{shortcut}")
+                # 实际解压时显式传刚部署包的启动器；skip_extract 时不传，按启动器配置分支推导且不改配置。
+                info = backend.create_desktop_shortcut_info(
+                    install_root, version=version, launcher_name=launcher_name)
+                shortcut = info["shortcut"]
+                launcher_name = info.get("launcher", launcher_name)
+                ctx.write_log(f"已在桌面创建对应版本启动器快捷方式：{shortcut} → 目标 {info['target']}，工作目录 {info['working_dir']}（刚部署的最新全量包目录）")
             except Exception as exc:
                 ctx.write_log("桌面快捷方式创建失败：" + str(exc))
-            ctx.set_progress(86, "打开 VODKA 启动器（不启动游戏）")
-            launcher = Path(backend.launch_vodka(install_root))
-            ctx.write_log(f"第四步：已打开 VODKA 启动器 {launcher.name}（只打开启动器，不自动启动游戏）")
+            ctx.set_progress(86, "打开启动器（不启动游戏）")
+            launcher = Path(backend.launch_vodka(install_root, launcher_name=launcher_name))
+            ctx.write_log(f"第四步：已打开启动器 {launcher.name}（只打开启动器，不自动启动游戏）" + ("；LMB 请先完成 Prepare to Play。" if is_lmb else ""))
             ctx.set_progress(91, "检查运行库并生成缺失清单")
             report = runtime_check.check_runtimes(install_root)
             self.last_report = report
@@ -1549,6 +3186,19 @@ class DeployPage(QWidget):
             for line in report["text"].splitlines():
                 ctx.write_log(line)
             ctx.write_log(f"检查报告：{report_path}")
+            detected = None if is_lmb else backend.detect_existing_install()
+            if detected and not _same_dir(detected, install_root):
+                ctx.write_log(f"⚠ 复查：启动器当前目录 {detected} 与本次部署目录 {install_root} 不一致，正在核验启动器目录运行库……")
+                try:
+                    launcher_report = runtime_check.check_runtimes(detected)
+                    if launcher_report["passed"]:
+                        ctx.write_log("复查结果：启动器目录运行库必需项全部通过。")
+                    else:
+                        ctx.write_log(f"⚠ 复查结果：启动器目录仍缺 {len(launcher_report['missing'])} 项（{'、'.join(launcher_report['missing'][:6])}），请到运行库页对启动器目录一键修复。")
+                except Exception as exc:
+                    ctx.write_log("复查启动器目录失败：" + str(exc))
+            elif detected:
+                ctx.write_log(f"复查：部署目录与启动器当前目录一致（{detected}）。")
             ctx.set_progress(100, "部署与检查完成")
             ctx.set_step(3, "ok" if report["passed"] else "warning")
             return {"root": str(install_root), "report": report, "report_path": str(report_path),
@@ -1599,9 +3249,6 @@ class VaultPage(QWidget):
         super().__init__()
         self.app = app
         self.package = None
-        self.releases = []
-        self._fetching = False
-        self._downloading = False
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(10)
@@ -1609,8 +3256,8 @@ class VaultPage(QWidget):
         header = QHBoxLayout()
         header.setSpacing(12)
         header.addWidget(PageTitle(
-            "VODKA 更新工具",
-            "拖入全量包，或从官网获取版本列表并选择版本下载；备份后覆盖原有启动器，并显示通俗版更新内容。",
+            "VODKA / LMB 更新工具",
+            "拖入或选择已有的全量包（VODKA 官方 / Vodka Continued 等分支，或 LMB）；备份后覆盖原有启动器，并显示通俗版更新内容。",
         ), 1)
         self.tutorial_button = QPushButton("使用教程")
         self.tutorial_button.setProperty("secondary", True)
@@ -1635,61 +3282,16 @@ class VaultPage(QWidget):
         pick = QPushButton("选择全量安装包")
         pick.setProperty("secondary", True)
         pick.clicked.connect(self.choose_package)
-        pick_hint = QLabel("也可以直接从下方官网版本列表下载并自动选中")
+        pick_hint = QLabel("支持 VODKA 官方、Vodka Continued 等分支与 LMB 全量包（ZIP / 7Z / RAR）")
         pick_hint.setObjectName("mutedSmall")
         pick_row.addWidget(pick)
         pick_row.addWidget(pick_hint, 1)
         root.addLayout(pick_row)
 
-        official_card = Card()
-        ol = QVBoxLayout(official_card)
-        ol.setContentsMargins(18, 12, 18, 12)
-        ol.setSpacing(8)
-        official_top = QHBoxLayout()
-        official_title = QLabel("从官网获取全量包")
-        official_title.setObjectName("sectionTitle")
-        source_hint = QLabel("官方来源：vodka.build · git.vodka.build · 官方镜像（下载后按 SHA256SUMS.txt 校验）")
-        source_hint.setObjectName("mutedSmall")
-        self.open_site_button = QPushButton("打开官网")
-        self.open_site_button.setProperty("textButton", True)
-        self.open_site_button.setCursor(Qt.PointingHandCursor)
-        self.open_site_button.setToolTip(official.OFFICIAL_SITE_URL)
-        self.open_site_button.clicked.connect(self.open_official_site)
-        official_top.addWidget(official_title)
-        official_top.addSpacing(8)
-        official_top.addWidget(source_hint, 1)
-        official_top.addWidget(self.open_site_button)
-        ol.addLayout(official_top)
-
-        controls = QHBoxLayout()
-        controls.setSpacing(8)
-        self.versions = QComboBox()
-        self.versions.setMinimumWidth(240)
-        self.versions.setToolTip("点“获取官网版本”后在这里选择要下载的版本")
-        self.versions.currentIndexChanged.connect(self.show_selected_release)
-        self.fetch_button = QPushButton("获取官网版本")
-        self.fetch_button.setProperty("secondary", True)
-        self.fetch_button.clicked.connect(lambda: self.fetch_versions(True))
-        self.download_button = QPushButton("下载并选中")
-        self.download_button.setEnabled(False)
-        self.download_button.clicked.connect(self.download_selected)
-        controls.addWidget(self.versions, 1)
-        controls.addWidget(self.fetch_button)
-        controls.addWidget(self.download_button)
-        ol.addLayout(controls)
-
-        self.official_status = QLabel("点“获取官网版本”读取官方版本列表，选择版本后点“下载并选中”；下载完成会自动校验 SHA256 并填入上方。")
-        self.official_status.setObjectName("mutedSmall")
-        self.official_status.setWordWrap(True)
-        ol.addWidget(self.official_status)
-        self.official_progress = QProgressBar()
-        self.official_progress.setRange(0, 100)
-        self.official_progress.setValue(0)
-        self.official_progress.setTextVisible(False)
-        self.official_progress.setFixedHeight(6)
-        self.official_progress.setVisible(False)
-        ol.addWidget(self.official_progress)
-        root.addWidget(official_card)
+        self.package_status = QLabel("尚未选择全量包：把全量包拖到上方，或点“选择全量安装包”。")
+        self.package_status.setObjectName("mutedSmall")
+        self.package_status.setWordWrap(True)
+        root.addWidget(self.package_status)
 
         card = Card()
         lay = QVBoxLayout(card)
@@ -1727,149 +3329,19 @@ class VaultPage(QWidget):
         self.notes.setPlaceholderText("更新成功后，这里会显示新版本更新内容。")
         self.notes.setMinimumHeight(70)
         root.addWidget(self.notes, 1)
+        self.log_panel = PageLogPanel("更新日志 // LOG", "全量包选择、预检与覆盖更新过程会显示在这里；报错时点「复制日志」发给作者排查。")
+        self.log = self.log_panel.log
+        root.addWidget(self.log_panel)
+
+    def append_log(self, text):
+        self.log_panel.append_log(text)
 
     def open_douyin(self):
         QDesktopServices.openUrl(QUrl(DOUYIN_URL))
 
-    def open_official_site(self):
-        QDesktopServices.openUrl(QUrl(official.OFFICIAL_SITE_URL))
-
     def adopt_target(self, path):
         if path and not self.target.text().strip():
             self.target.setText(os.path.normpath(str(path)))
-
-    def fetch_versions(self, explicit=True):
-        if self._fetching or self._downloading:
-            return
-        self._fetching = True
-        self.fetch_button.setEnabled(False)
-        self.download_button.setEnabled(False)
-        self.official_progress.setVisible(False)
-        self.official_status.setText("正在从官网读取版本列表（vodka.build / git.vodka.build / 官方镜像）……")
-
-        def task(ctx):
-            return official.fetch_official_releases(timeout=8.0)
-
-        def done(result):
-            self._fetching = False
-            self.fetch_button.setEnabled(True)
-            self.releases = result["releases"]
-            fallback = bool(result.get("fallback"))
-            source_label = result.get("source_label") or result.get("source_host") or ""
-            for rel in self.releases:
-                rel["fallback"] = fallback
-                rel["source_label"] = source_label
-            self.versions.blockSignals(True)
-            self.versions.clear()
-            for index, rel in enumerate(self.releases):
-                size = int((rel.get("zip") or {}).get("size") or 0)
-                label = rel["tag"]
-                if rel.get("prerelease"):
-                    label += "（预发布）"
-                elif index == 0:
-                    label += "（最新稳定版）"
-                if size:
-                    label += f" · {size / 1048576:.1f} MB"
-                self.versions.addItem(label, rel)
-            self.versions.blockSignals(False)
-            if self.releases:
-                self.versions.setCurrentIndex(0)
-            self.download_button.setEnabled(bool(self.releases))
-            if fallback:
-                self.official_status.setText(
-                    f"官网当前无法访问，已改用{source_label}：共 {len(self.releases)} 个版本。"
-                    "选择版本后点“下载并选中”（仍按同版本 SHA256SUMS.txt 校验）。")
-            else:
-                self.official_status.setText(
-                    f"已从官网获取 {len(self.releases)} 个版本（来源：{source_label}）。选择版本后点“下载并选中”。")
-            self.show_selected_release()
-            self.app.deploy_page.append_log(
-                f"已获取 VODKA 版本列表：共 {len(self.releases)} 个版本（来源 {source_label}）")
-
-        def failed(message):
-            self._fetching = False
-            self.fetch_button.setEnabled(True)
-            self.download_button.setEnabled(bool(self.releases))
-            self.official_status.setText("获取官网版本失败：" + message)
-            self.app.deploy_page.append_log("获取官网版本失败：" + message)
-            if explicit:
-                QMessageBox.warning(self, "无法从官网获取版本", message + "\n\n仍可点“打开官网”手动下载，或把已有全量包拖到上方。")
-
-        self.app.run_task(task, on_done=done, on_error=failed, busy_text="正在从官网获取版本列表", log_to_deploy=False)
-
-    def show_selected_release(self, *_):
-        rel = self.versions.currentData()
-        if not rel:
-            return
-        bits = [rel["tag"]]
-        if rel.get("prerelease"):
-            bits.append("预发布")
-        date = str(rel.get("published_at") or "")[:10]
-        if date:
-            bits.append(date)
-        size = int((rel.get("zip") or {}).get("size") or 0)
-        if size:
-            bits.append(f"vodka-win64.zip {size / 1048576:.1f} MB")
-        host = rel.get("source_label") or rel.get("source_host") or ""
-        if host:
-            bits.append("来源 " + host)
-        self.official_status.setText(" · ".join(bits) + "。点“下载并选中”会下载到“下载\\VODKA全量包\\版本号\\”并校验 SHA256。")
-
-    def download_selected(self):
-        rel = self.versions.currentData()
-        if not rel:
-            QMessageBox.warning(self, "缺少版本", "请先点“获取官网版本”，再从列表中选择要下载的版本。")
-            return
-        if self._downloading or self._fetching:
-            return
-        tag = rel["tag"]
-        host = rel.get("source_label") or rel.get("source_host") or rel.get("source") or "官网"
-        answer = QMessageBox.question(
-            self, "从官网下载全量包",
-            f"将下载：{tag} · {(rel.get('zip') or {}).get('name', 'vodka-win64.zip')}\n"
-            f"来源：{host}\n保存到：下载\\VODKA全量包\\{tag}\\，下载后按 SHA256SUMS.txt 校验。\n\n是否继续？",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-        )
-        if answer != QMessageBox.Yes:
-            return
-        self._downloading = True
-        self.fetch_button.setEnabled(False)
-        self.download_button.setEnabled(False)
-        self.official_progress.setValue(0)
-        self.official_progress.setVisible(True)
-        self.official_status.setText(f"正在下载 {tag} 全量包……")
-
-        def task(ctx):
-            return official.download_official_package(rel, log=ctx.write_log, progress=ctx.set_progress)
-
-        def done(result):
-            self._downloading = False
-            self.fetch_button.setEnabled(True)
-            self.download_button.setEnabled(bool(self.releases))
-            self.official_progress.setValue(100)
-            self.set_package(result["path"])
-            self.official_status.setText(
-                f"下载完成并通过 SHA256 校验：{result['tag']}（{result['size'] / 1048576:.1f} MB）已选中，可直接点“备份并覆盖更新”。")
-            QMessageBox.information(
-                self, "全量包下载完成",
-                f"已下载并校验 SHA256：\n{result['path']}\n\n版本：{result['tag']}\nSHA256：{result['sha256']}\n\n已自动选中该全量包，可直接点“备份并覆盖更新”。",
-            )
-
-        def failed(message):
-            self._downloading = False
-            self.fetch_button.setEnabled(True)
-            self.download_button.setEnabled(bool(self.releases))
-            self.official_progress.setVisible(False)
-            self.official_status.setText("下载失败：" + message)
-            QMessageBox.warning(self, "下载全量包失败", message)
-
-        worker = self.app.run_task(task, on_done=done, on_error=failed, busy_text=f"正在从官网下载 {tag} 全量包")
-        worker.progress.connect(self.on_download_progress)
-
-    def on_download_progress(self, value, text):
-        self.official_progress.setValue(max(0, min(100, int(value))))
-        if text:
-            self.official_status.setText(text)
 
     def set_package(self, path):
         candidate = Path(path)
@@ -1877,45 +3349,45 @@ class VaultPage(QWidget):
         if check.get("ok") is False:
             self.package = None
             self.drop.set_file("尚未选择安装包")
-            self.official_status.setText("未选中：" + check["reason"])
-            self.app.deploy_page.append_log(f"VODKA 全量包预检未通过：{candidate} —— {check['reason']}")
+            self.package_status.setText("未选中：" + check["reason"])
+            self.append_log(f"全量包预检未通过：{candidate} —— {check['reason']}")
             QMessageBox.warning(
-                self, "这不是可用的 VODKA 全量包",
+                self, "这不是可用的全量包",
                 f"{candidate.name}\n\n{check['reason']}\n\n"
-                "支持官方 vodka-win64 与第三方分支（如 vodka-continued）全量包；"
-                "压缩包同一层需保留 主程序.exe + 主程序-launcher.exe 两个文件"
-                "（官方为 vodka.exe + vodka-launcher.exe，vodka-continued 为 vodka-continued.exe + vodka-continued-launcher.exe）。",
+                "支持官方 vodka-win64、第三方分支（如 vodka-continued）与 LMB 全量包；"
+                "VODKA 压缩包同一层需保留 主程序.exe + 主程序-launcher.exe 两个文件；"
+                "LMB 包需 larp-launcher.exe + tools\\larp_runtime.dll（larp.exe 首次 Prepare 后生成）。",
             )
             return
         self.package = candidate
         self.drop.set_file(str(self.package))
-        self.app.deploy_page.append_log(f"VODKA 已选择更新包：{path}")
+        self.append_log(f"已选择更新包：{path}")
         if self.package.is_file():
             size_mb = self.package.stat().st_size / 1048576
             pair_text = ""
             if check.get("main") and check.get("launcher"):
                 pair_text = f"：{check['main']} + {check['launcher']}"
             note = f"，已预检包含启动器文件{pair_text}" if check.get("ok") else "，" + str(check.get("reason") or "")
-            self.official_status.setText(f"当前已选全量包：{self.package.name}（{size_mb:.1f} MB{note}）")
+            self.package_status.setText(f"当前已选全量包：{self.package.name}（{size_mb:.1f} MB{note}）")
 
     def choose_package(self):
-        path, _ = QFileDialog.getOpenFileName(self, "选择 VODKA 全量包", str(Path.home() / "Desktop"), "VODKA 全量包 (*.zip *.7z *.rar)")
+        path, _ = QFileDialog.getOpenFileName(self, "选择全量包", str(Path.home() / "Desktop"), "全量包 (*.zip *.7z *.rar)")
         if path:
             self.set_package(path)
 
     def start_update(self):
         if not self.package or not self.package.is_file():
-            QMessageBox.warning(self, "缺少全量包", "请先拖入、选择全量包，或从官网版本列表下载一个。")
+            QMessageBox.warning(self, "缺少全量包", "请先拖入或选择一个全量包。")
             return
         target = self.target.text()
         if not target:
-            QMessageBox.warning(self, "缺少目录", "请选择原有的 VODKA 启动器目录。")
+            QMessageBox.warning(self, "缺少目录", "请选择原有的 VODKA / LMB 启动器目录。")
             return
-        running = backend.vodka_running_processes()
+        running = backend.vodka_running_processes(include_lmb=True)
         if running:
             QMessageBox.warning(
-                self, "请先退出 VODKA",
-                "检测到 VODKA 或启动器正在运行：" + "、".join(running) + "\n\n"
+                self, "请先退出游戏/启动器",
+                "检测到 VODKA / LMB 或启动器正在运行：" + "、".join(running) + "\n\n"
                 "请先完全退出 VODKA 启动器和游戏，再点“备份并覆盖更新”。",
             )
             return
@@ -1931,7 +3403,7 @@ class VaultPage(QWidget):
         QSettings(ORG_NAME, APP_NAME).setValue("vault_target", target)
 
         def task(ctx):
-            ctx.write_log("VODKA 更新：开始校验、备份并覆盖")
+            ctx.write_log("更新：开始校验、备份并覆盖")
             return backend.vault_update(self.package, target, log=ctx.write_log)
 
         def done(result):
@@ -1941,21 +3413,27 @@ class VaultPage(QWidget):
             self.app.deploy_page.root_path = Path(result["root"])
             self.app.modifier_page.adopt_root(result["root"])
             self.app.runtime_page.set_root(result["root"])
-            QMessageBox.information(self, "VODKA 更新完成", f"已更新到 {result['version']}\n\n备份位置：\n{result['backup']}\n\n更新内容已显示在当前页面。")
+            if result.get("shortcut"):
+                shortcut_line = f"\n\n桌面快捷方式：\n{result['shortcut']}"
+                self.append_log(f"桌面快捷方式已创建：{result['shortcut']} → 目标 {result.get('target', '')}")
+            else:
+                shortcut_line = "\n\n桌面快捷方式：创建失败，请查看更新日志手动创建"
+                self.append_log("桌面快捷方式创建失败，请查看更新日志手动创建。")
+            QMessageBox.information(self, "更新完成", f"已更新到 {result['version']}\n\n备份位置：\n{result['backup']}{shortcut_line}\n\n更新内容已显示在当前页面。")
 
         def failed(message):
             self.update_progress.setVisible(False)
             self.update_button.setEnabled(True)
-            self.app.deploy_page.append_log("VODKA 更新失败：" + message)
+            self.append_log("更新失败：" + message)
             QMessageBox.warning(
-                self, "VODKA 更新未完成",
+                self, "更新未完成",
                 "备份并覆盖更新没有执行完成：\n\n" + message +
                 "\n\n本次未做任何修改；完整过程见“一键部署”页的部署日志。",
             )
 
         self.app.run_task(
             task, on_done=done, on_error=failed,
-            busy_text="正在备份并更新 VODKA",
+            busy_text="正在备份并更新",
         )
 
 
@@ -1996,7 +3474,7 @@ class ModifierPage(QWidget):
             choices.addWidget(button, 1)
         root.addLayout(choices)
 
-        hero = QFrame()
+        hero = Card()
         hero.setObjectName("hero")
         hero_layout = QHBoxLayout(hero)
         hero_layout.setContentsMargins(24, 10, 24, 10)
@@ -2019,15 +3497,17 @@ class ModifierPage(QWidget):
         body.setSpacing(16)
         config_card = Card()
         config = QVBoxLayout(config_card)
-        config.setContentsMargins(18, 14, 18, 14)
+        config.setContentsMargins(22, 20, 22, 20)
         config.setSpacing(8)
         config_title = QLabel("部署设置")
         config_title.setObjectName("sectionTitle")
         config.addWidget(config_title)
         settings = QSettings(ORG_NAME, APP_NAME)
-        self.target = PathRow("VODKA 目录")
-        # 始终优先使用 VODKA 启动器所在文件夹；没有检测到时才退回上次记录的目录
-        initial_target = backend.detect_existing_install() or str(settings.value("menyoo_target", "") or "")
+        self.target = PathRow("VODKA / LMB 目录")
+        # 上次记录的是有效 LMB/VODKA 目标时优先保留（不被 VODKA 检测冲掉），否则用启动器检测
+        saved_target = str(settings.value("menyoo_target", "") or "")
+        initial_target = saved_target if menyoo.is_modifier_target(saved_target) else (
+            backend.detect_existing_install() or saved_target)
         self.target.setText(initial_target)
         self.target.edit.editingFinished.connect(self.refresh_state)
         config.addWidget(self.target)
@@ -2035,10 +3515,10 @@ class ModifierPage(QWidget):
         find_row = QHBoxLayout()
         find_row.setContentsMargins(122, 0, 0, 0)
         find_row.setSpacing(10)
-        self.find_button = QPushButton("自动查找 VODKA 目录")
+        self.find_button = QPushButton("自动查找 VODKA / LMB 目录")
         self.find_button.setProperty("secondary", True)
         self.find_button.clicked.connect(self.auto_find)
-        find_hint = QLabel("自动定位 VODKA 启动器文件夹（配置 → 快捷方式 → 非系统盘 3 层；官方与 Vodka Continued 等分支都可识别）")
+        find_hint = QLabel("自动定位启动器文件夹（配置 → 快捷方式 → 非系统盘 3 层；VODKA 官方与 Vodka Continued 等分支、LMB 都可识别，LMB 兼容性未验证）")
         find_hint.setObjectName("mutedSmall")
         find_hint.setWordWrap(True)
         find_row.addWidget(self.find_button)
@@ -2070,6 +3550,20 @@ class ModifierPage(QWidget):
         source_buttons.addWidget(self.open_repo_button)
         source_buttons.addStretch(1)
         source_layout.addLayout(source_buttons)
+        history_row = QHBoxLayout()
+        history_caption = QLabel("历史版本")
+        history_caption.setMinimumWidth(112)
+        history_caption.setObjectName("fieldCaption")
+        self.history_choice = QComboBox()
+        self.history_choice.addItem("（点“检查 GitHub 更新”后列出历史版本）")
+        self._history_releases = []
+        self.history_deploy_button = QPushButton("部署所选历史版本")
+        self.history_deploy_button.setProperty("secondary", True)
+        self.history_deploy_button.clicked.connect(self.start_history_deploy)
+        history_row.addWidget(history_caption)
+        history_row.addWidget(self.history_choice, 1)
+        history_row.addWidget(self.history_deploy_button)
+        source_layout.addLayout(history_row)
         self.source_status = QLabel("")
         self.source_status.setObjectName("mutedSmall")
         self.source_status.setWordWrap(True)
@@ -2084,7 +3578,7 @@ class ModifierPage(QWidget):
         mode_row = QHBoxLayout()
         mode_row.setSpacing(10)
         mode_caption = QLabel("安装模式")
-        mode_caption.setFixedWidth(112)
+        mode_caption.setMinimumWidth(112)
         mode_caption.setObjectName("fieldLabel")
         self.mode = QComboBox()
         for value, label in (
@@ -2180,7 +3674,7 @@ class ModifierPage(QWidget):
         cmode_row = QHBoxLayout()
         cmode_row.setSpacing(10)
         cmode_caption = QLabel("放置方式")
-        cmode_caption.setFixedWidth(112)
+        cmode_caption.setMinimumWidth(112)
         cmode_caption.setObjectName("fieldLabel")
         self.custom_mode = QComboBox()
         for value, label in (
@@ -2209,7 +3703,7 @@ class ModifierPage(QWidget):
 
         info_card = Card()
         side = QVBoxLayout(info_card)
-        side.setContentsMargins(18, 14, 18, 14)
+        side.setContentsMargins(22, 20, 22, 20)
         side.setSpacing(5)
         side_title = QLabel("安装内容与热键")
         side_title.setObjectName("sectionTitle")
@@ -2306,31 +3800,9 @@ class ModifierPage(QWidget):
         progress_row.addWidget(self.progress_text)
         root.addLayout(progress_row)
 
-        log_card = Card()
-        log_layout = QVBoxLayout(log_card)
-        log_layout.setContentsMargins(16, 8, 16, 8)
-        log_header = QHBoxLayout()
-        log_title = QLabel("部署日志")
-        log_title.setObjectName("sectionTitle")
-        clear = QPushButton("清空")
-        clear.setProperty("textButton", True)
-        clear.clicked.connect(lambda: self.log.clear())
-        open_logs = QPushButton("打开报告目录")
-        open_logs.setProperty("textButton", True)
-        open_logs.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(app_data_dir() / "logs"))))
-        log_header.addWidget(log_title)
-        log_header.addStretch(1)
-        log_header.addWidget(open_logs)
-        log_header.addWidget(clear)
-        log_layout.addLayout(log_header)
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
-        self.log.setMaximumBlockCount(2000)
-        self.log.setPlaceholderText("修改器的比对、备份、写入和 SHA256 校验过程会显示在这里。")
-        self.log.setFixedHeight(54)
-        log_layout.addWidget(self.log)
-        root.addWidget(log_card, 1)
-        (app_data_dir() / "logs").mkdir(exist_ok=True)
+        self.log_panel = PageLogPanel("修改器日志 // LOG", "修改器的比对、备份、写入和 SHA256 校验过程会显示在这里；报错时点「复制日志」发给作者排查。", height=72)
+        self.log = self.log_panel.log
+        root.addWidget(self.log_panel, 1)
         self.update_mode_hint()
         saved_custom_package = str(settings.value("custom_package", "") or "")
         if saved_custom_package:
@@ -2395,8 +3867,9 @@ class ModifierPage(QWidget):
         if not target:
             self.state_label.setText("当前状态：尚未选择 VODKA 目录")
             return
-        if not menyoo.is_vodka_dir(target):
-            self.state_label.setText("当前状态：该目录缺少 VODKA 主程序与启动器（官方或第三方分支成对文件）")
+        kind = vodka_layout.target_kind(target)
+        if kind is None:
+            self.state_label.setText("当前状态：该目录既不是 VODKA（主程序与启动器成对文件），也不是 LMB（larp-launcher.exe + lmb.toml 或 tools\\larp_runtime.dll）")
             return
         branch_text = vodka_layout.branch_display(target)
         pair = vodka_layout.expected_pair_names(target)
@@ -2407,6 +3880,7 @@ class ModifierPage(QWidget):
                 f"目标：{branch_text}（{pair[0]} + {pair[1]}）\n"
                 f"自定义压缩包模式 · {package_text}\n"
                 "把 ZIP / 7Z / RAR / OIV 拖进页面或点“浏览”选择；部署时自动判断放置位置，旧文件先备份到 mods.bak-custom-<时间>。"
+                + ("\n" + vodka_layout.LMB_COMPAT_WARNING if kind == "lmb" else "")
             )
             return
         root = Path(target)
@@ -2428,7 +3902,12 @@ class ModifierPage(QWidget):
             lines.append(f"发现 {len(kstate['stray'])} 个放错位置或重复的 Kerosene 文件，部署时会移走")
         if menyoo_here and kstate["installed"]:
             lines.append("注意：都用 F4 呼出，同时装易冲突；建议只留一个或改键")
-        if vodka_layout.branch_tag(target) != "VODKA":
+        if kind == "lmb":
+            if not vodka_layout.lmb_ready(target):
+                lines.append("LMB 还没完成首次准备（Prepare to Play），准备完再部署")
+            lines.append(vodka_layout.LMB_COMPAT_WARNING)
+            lines.append("分支提示：Menyoo 部署后在 LMB 启动器的模组入口启用/实测；Kerosene 由根目录 xinput1_4.dll 加载")
+        elif vodka_layout.branch_tag(target) != "VODKA":
             lines.append(f"分支提示：{branch_text} 的 Mods 页可启用/停用 MenyooDX12；Kerosene 由根目录 xinput1_4.dll 加载，不受 Mods 开关控制")
         self.state_label.setText("\n".join(lines))
 
@@ -2438,7 +3917,7 @@ class ModifierPage(QWidget):
         self.refresh_state()
 
     def adopt_root(self, path):
-        if path and not menyoo.is_vodka_dir(self.target.text().strip()):
+        if path and not menyoo.is_modifier_target(self.target.text().strip()):
             self.set_target(path)
 
     def append_log(self, text):
@@ -2459,10 +3938,13 @@ class ModifierPage(QWidget):
             self.append_log("正在自动查找 VODKA 启动器文件夹……")
 
         def task(ctx):
-            return menyoo.detect_vodka_dir()
+            return menyoo.detect_modifier_dir()
 
         def done(path):
             self.find_button.setEnabled(True)
+            if silent and menyoo.is_modifier_target(self.target.text().strip()):
+                self.refresh_state()
+                return  # 静默自动查找不冲掉已选的有效目标（含 LMB）
             if path:
                 previous = os.path.normpath(self.target.text().strip()) if self.target.text().strip() else ""
                 changed = previous.lower() != os.path.normpath(str(path)).lower()
@@ -2470,12 +3952,12 @@ class ModifierPage(QWidget):
                 QSettings(ORG_NAME, APP_NAME).setValue("menyoo_target", str(path))
                 if changed:
                     branch = vodka_layout.branch_display(path)
-                    self.append_log(f"已定位 VODKA 启动器文件夹（{branch}）：修改器将部署到 {path}")
+                    self.append_log(f"已定位启动器文件夹（{branch}）：修改器将部署到 {path}")
             else:
                 self.refresh_state()
-                self.append_log("未自动找到 VODKA 启动器文件夹，请手动选择包含主程序与启动器（如 vodka.exe / vodka-continued.exe）的文件夹。")
+                self.append_log("未自动找到 VODKA / LMB 启动器文件夹，请手动选择包含主程序与启动器（如 vodka.exe / vodka-continued.exe，或 LMB 的 larp-launcher.exe）的文件夹。")
                 if not silent:
-                    QMessageBox.information(self, "未找到 VODKA 目录", "没有自动找到 VODKA 安装目录。\n请点击“浏览”手动选择包含 VODKA 主程序与启动器（官方 vodka.exe + vodka-launcher.exe，或第三方分支如 vodka-continued.exe + vodka-continued-launcher.exe）的文件夹。")
+                    QMessageBox.information(self, "未找到 VODKA / LMB 目录", "没有自动找到 VODKA / LMB 安装目录。\n请点击“浏览”手动选择包含主程序与启动器的文件夹（VODKA 官方 vodka.exe + vodka-launcher.exe、第三方分支如 vodka-continued.exe + vodka-continued-launcher.exe，或 LMB 的 larp-launcher.exe）。")
 
         def failed(message):
             self.find_button.setEnabled(True)
@@ -2528,9 +4010,36 @@ class ModifierPage(QWidget):
         self.append_log(f"正在查询 {source['name']} GitHub 原仓库最新版：{source['repo_url']}")
 
         def task(ctx):
-            return modifier_updates.fetch_latest(kind)
+            import json as _json
+            import urllib.request as _urlreq
+            latest = modifier_updates.fetch_latest(kind)
+            releases = [latest]
+            try:
+                source_info = modifier_updates.SOURCES[kind]
+                request = _urlreq.Request(
+                    f"https://api.github.com/repos/{source_info['repo']}/releases?per_page=30",
+                    headers={"User-Agent": "VodkaDeployer", "Accept": "application/vnd.github+json"})
+                with _urlreq.urlopen(request, timeout=20) as response:
+                    raw_list = _json.loads(response.read().decode("utf-8", "replace"))
+                releases = []
+                for raw in raw_list:
+                    try:
+                        releases.append(modifier_updates.normalize_release(kind, raw))
+                    except Exception:
+                        continue
+                if not releases:
+                    releases = [latest]
+            except Exception:
+                pass
+            return {"latest": latest, "releases": releases}
 
-        def done(release):
+        def done(payload):
+            release = payload["latest"]
+            self._history_releases = payload["releases"]
+            self.history_choice.clear()
+            for item in self._history_releases:
+                self.history_choice.addItem(
+                    f"{item['tag']}（{str(item['published_at'])[:10]}）")
             self.check_update_button.setEnabled(True)
             self.github_deploy_button.setEnabled(True)
             embedded = self._embedded_version()
@@ -2559,13 +4068,40 @@ class ModifierPage(QWidget):
                                    busy_text="正在查询 GitHub 原仓库最新版", log_to_deploy=False)
         worker.log.connect(self.append_log)
 
+    def _lmb_warning_suffix(self, target):
+        if vodka_layout.target_kind(target) == "lmb":
+            return "\n\n" + vodka_layout.LMB_COMPAT_WARNING
+        return ""
+
+    def _validate_modifier_target_ui(self, target):
+        """目标不合格时弹窗并返回 False；LMB 未 Prepare 给明确提示。"""
+        kind = vodka_layout.target_kind(target)
+        if kind is None:
+            QMessageBox.warning(self, "不是 VODKA / LMB 目录", "请先选择 VODKA 安装目录（包含主程序与启动器，如 vodka.exe + vodka-launcher.exe 或 vodka-continued.exe + vodka-continued-launcher.exe），或 LMB 目录（larp-launcher.exe + lmb.toml 或 tools\\larp_runtime.dll）。")
+            return False
+        if kind == "lmb" and not vodka_layout.lmb_ready(target):
+            QMessageBox.warning(self, "LMB 还没准备好", vodka_layout.LMB_NOT_READY + "。\n请先打开 LMB 启动器完成首次 Prepare to Play，生成 larp.exe 后再部署修改器。")
+            return False
+        return True
+
+    def start_history_deploy(self):
+        index = self.history_choice.currentIndex()
+        if index < 0 or index >= len(getattr(self, "_history_releases", [])):
+            QMessageBox.information(self, "先检查更新", "先点“检查 GitHub 更新”，历史版本列出来后再选。")
+            return
+        self.start_github_deploy(self._history_releases[index])
+
     def start_github_deploy(self, release=None):
         kind = self.kind
         if kind not in ("menyoo", "kerosene"):
             return
         target = self.target.text().strip()
-        if not target or not Path(target).is_dir() or not menyoo.is_vodka_dir(target):
-            QMessageBox.warning(self, "不是 VODKA 目录", "请先选择 VODKA 安装目录（包含主程序与启动器，如 vodka.exe + vodka-launcher.exe 或 vodka-continued.exe + vodka-continued-launcher.exe），再从 GitHub 获取最新版部署。")
+        if not target or not Path(target).is_dir():
+            QMessageBox.warning(self, "不是 VODKA / LMB 目录", "请先选择 VODKA 或 LMB 安装目录，再从 GitHub 获取最新版部署。")
+            return
+        if not self._validate_modifier_target_ui(target):
+            return
+        if not self._confirm_target_matches_launcher(target):
             return
         source = modifier_updates.SOURCES[kind]
         version_text = f"最新版 {release['tag']}" if release else "最新版"
@@ -2573,7 +4109,8 @@ class ModifierPage(QWidget):
             f"将从 GitHub 原仓库获取 {source['name']} {version_text} 并部署到：\n{target}\n\n"
             f"原作者：{source['author']}\nGitHub 原仓库：{source['repo_url']}\n\n"
             "下载后会按原仓库 SHA256SUMS 校验，旧文件先备份，重复文件自动跳过；"
-            "更新完成后会弹出窗口显示本次更新内容。建议先关闭 VODKA。是否继续？"
+            "更新完成后会弹出窗口显示本次更新内容。建议先关闭游戏。是否继续？"
+            + self._lmb_warning_suffix(target)
         )
         if QMessageBox.question(self, f"确认从 GitHub 更新 {source['name']}", message,
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
@@ -2589,6 +4126,19 @@ class ModifierPage(QWidget):
         cache_root = app_data_dir() / "modifier-updates"
 
         def task(ctx):
+            if release is not None:
+                import re as _re
+                cache_folder = cache_root / kind / _re.sub(r"[^0-9A-Za-z._-]+", "_", release["tag"])
+                downloaded = modifier_updates.download_release(
+                    release, cache_folder, log=ctx.write_log,
+                    progress=lambda v, t: ctx.set_progress(3 + int(v * 0.37), t))
+                result = modifier_updates.deploy_archive(
+                    downloaded["path"], target, mode=mode, with_chaos=with_chaos,
+                    log=ctx.write_log,
+                    progress=lambda v, t: ctx.set_progress(40 + int(v * 0.6), t))
+                result["release"] = release
+                result["downloaded"] = downloaded
+                return result
             return modifier_updates.update_and_deploy(
                 kind, target, cache_root, mode=mode, with_chaos=with_chaos,
                 log=ctx.write_log, progress=ctx.set_progress,
@@ -2643,6 +4193,11 @@ class ModifierPage(QWidget):
 
     # ------------------------------------------------------------------ 部署入口
 
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if _is_tech():
+            draw_hud_frame(QPainter(self), QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), grid=True)
+
     def dragEnterEvent(self, event):
         try:
             urls = event.mimeData().urls()
@@ -2660,13 +4215,34 @@ class ModifierPage(QWidget):
             event.acceptProposedAction()
             self.handle_dropped_archives(paths)
 
+    def _confirm_target_matches_launcher(self, target):
+        """部署目标与启动器配置里真正在用的安装不一致时，先警告确认，避免装错目录还报成功。"""
+        if vodka_layout.target_kind(target) == "lmb":
+            return True
+        detected = backend.detect_existing_install()
+        if not detected:
+            return True
+        if os.path.normcase(os.path.normpath(str(target))) == os.path.normcase(os.path.normpath(detected)):
+            return True
+        branch = vodka_layout.branch_display(detected)
+        message = (
+            "注意：你选的部署目录和 VODKA 启动器当前使用的安装不一致。\n\n"
+            f"启动器当前使用（{branch}）：\n{detected}\n\n"
+            f"本次将部署到：\n{target}\n\n"
+            "如果平时是用启动器那个目录进游戏，装到这里游戏里是呼不出菜单的。\n"
+            "确定要部署到上面这个目录吗？"
+        )
+        return QMessageBox.question(self, "部署目录与启动器不一致", message,
+                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+
     def start_deploy(self):
         target = self.target.text().strip()
         if not target or not Path(target).is_dir():
-            QMessageBox.warning(self, "路径无效", "请选择 VODKA 安装目录（包含主程序与启动器，如 vodka.exe + vodka-launcher.exe 或 vodka-continued.exe + vodka-continued-launcher.exe）。")
+            QMessageBox.warning(self, "路径无效", "请选择 VODKA 或 LMB 安装目录（VODKA 含主程序与启动器成对文件，LMB 含 larp-launcher.exe）。")
             return
-        if not menyoo.is_vodka_dir(target):
-            QMessageBox.warning(self, "不是 VODKA 目录", "所选目录缺少 VODKA 主程序与启动器（官方或第三方分支成对文件），请重新选择 VODKA 安装目录。")
+        if not self._validate_modifier_target_ui(target):
+            return
+        if self.kind != "custom" and not self._confirm_target_matches_launcher(target):
             return
         if self.kind == "kerosene":
             self.start_kerosene(target)
@@ -2704,7 +4280,8 @@ class ModifierPage(QWidget):
         extra = "\n附带：Chaos & Fun Pack 混沌插件" if with_chaos else ""
         message = (
             f"将把 Menyoo DX12 v{menyoo.MENYOO_VERSION}（{menyoo.mode_label(mode)}）部署到：\n{target}\n{extra}\n\n"
-            "只写入 mods\\ 目录；被覆盖的旧文件先备份到 mods.bak-menyoo-<时间>，不删除其他文件。\n建议先关闭 VODKA。是否继续？"
+            "只写入 mods\\ 目录；被覆盖的旧文件先备份到 mods.bak-menyoo-<时间>，不删除其他文件。\n建议先关闭游戏。是否继续？"
+            + self._lmb_warning_suffix(target)
         )
         if QMessageBox.question(self, "确认部署 Menyoo 修改器", message, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
@@ -2731,11 +4308,15 @@ class ModifierPage(QWidget):
                 )
             else:
                 backup_line = f"\n旧文件备份：{result['backup']}" if result["backup"] else ""
+                if result.get("target_kind") == "lmb":
+                    enable_line = f"在 LMB 启动器的模组入口启用 MenyooDX12 并实测，再进游戏按 {result['open_key']} 呼出；兼容性未验证，无法呼出或崩溃请删 plugins\\MenyooDX12.dll 并恢复备份。"
+                else:
+                    enable_line = f"回到 VODKA 启动器刷新 Mods 列表并启用 MenyooDX12，再进游戏按 {result['open_key']} 呼出。"
                 QMessageBox.information(
                     self, "Menyoo 修改器部署完成",
                     f"已安装 {result['total']} 个文件（新增 {result['new']}，覆盖 {result['overwritten']}，跳过 {result['skipped']}）\n"
                     f"位置：{result['mods']}{backup_line}\n\n"
-                    f"回到 VODKA 启动器刷新 Mods 列表并启用 MenyooDX12，再进游戏按 {result['open_key']} 呼出。\n部署报告：{report_path}",
+                    f"{enable_line}\n部署报告：{report_path}",
                 )
 
         def failed(message):
@@ -2755,13 +4336,15 @@ class ModifierPage(QWidget):
             f"将把 Kerosene {kerosene.KEROSENE_VERSION}（备注：{kerosene.NOTE}）部署到：",
             target,
             "",
-            "写入：xinput1_4.dll（VODKA 根目录）+ mods\\ViceHook.dll + mods\\Kerosene.asi + mods\\Kerosene\\（共 245 个文件）",
+            "写入：xinput1_4.dll（目标根目录）+ mods\\ViceHook.dll + mods\\Kerosene.asi + mods\\Kerosene\\（共 245 个文件）",
         ]
         if state["loader_foreign"]:
             lines += ["", "注意：检测到已有其他模组的 xinput1_4.dll，继续会先备份旧文件再替换，可能影响该模组。"]
         if state["menyoo_installed"]:
             lines += ["", "注意：当前已安装 Menyoo，两者默认都用 F4 呼出，可能互相干扰；建议只保留一个或改键。"]
-        lines += ["", "被覆盖的旧文件先备份到 Kerosene-backup\\<时间>\\；不动 Menyoo 的文件。建议先关闭 VODKA。是否继续？"]
+        lines += ["", "被覆盖的旧文件先备份到 Kerosene-backup\\<时间>\\；不动 Menyoo 的文件。建议先关闭游戏。是否继续？"]
+        if vodka_layout.target_kind(target) == "lmb":
+            lines += ["", vodka_layout.LMB_COMPAT_WARNING]
         if QMessageBox.question(self, "确认部署 Kerosene 修改器", "\n".join(lines), QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         self._begin_deploy("正在部署 Kerosene 修改器……", "正在部署 Kerosene 修改器")
@@ -2790,7 +4373,9 @@ class ModifierPage(QWidget):
                     self, "Kerosene 修改器部署完成",
                     f"已安装 {result['total']} 个文件（新增 {result['new']}，覆盖 {result['overwritten']}，跳过 {result['skipped']}{moved_line}）\n"
                     f"位置：{result['root']}{backup_line}{foreign_line}\n\n"
-                    f"回到 VODKA 启动器点 Play 进游戏，按 {result['menu_key']} 呼出菜单；备注：{result['note']}。\n部署报告：{report_path}",
+                    + (f"回到 LMB 启动器进游戏实测，按 {result['menu_key']} 呼出菜单；兼容性未验证，无法呼出或崩溃请恢复备份。备注：{result['note']}。\n部署报告：{report_path}"
+                     if result.get("target_kind") == "lmb" else
+                     f"回到 VODKA 启动器点 Play 进游戏，按 {result['menu_key']} 呼出菜单；备注：{result['note']}。\n部署报告：{report_path}"),
                 )
 
         def failed(message):
@@ -2818,13 +4403,18 @@ class ModifierPage(QWidget):
     def start_mod_archives(self, packages, target=None):
         """Mod 压缩包部署工具：自动识别每个包并依次自动部署，重复的修改器包跳过。"""
         target = (target or self.target.text().strip())
-        if not target or not Path(target).is_dir() or not menyoo.is_vodka_dir(target):
+        if not target or not Path(target).is_dir() or not menyoo.is_modifier_target(target):
             QMessageBox.warning(
-                self, "不是 VODKA 目录",
-                "Mod 压缩包已收到，但还没有有效的 VODKA 目录。\n"
-                "请先点“自动查找 VODKA 目录”或“浏览”选择包含主程序与启动器的文件夹，再点“自动部署 Mod 压缩包”。",
+                self, "不是 VODKA / LMB 目录",
+                "Mod 压缩包已收到，但还没有有效的 VODKA / LMB 目录。\n"
+                "请先点“自动查找 VODKA / LMB 目录”或“浏览”选择包含主程序与启动器的文件夹，再点“自动部署 Mod 压缩包”。",
             )
             self.refresh_state()
+            return
+        if not self._validate_modifier_target_ui(target):
+            self.refresh_state()
+            return
+        if not self._confirm_target_matches_launcher(target):
             return
         # 同一个包拖入多次只部署一次
         unique = []
@@ -2847,7 +4437,8 @@ class ModifierPage(QWidget):
             "Menyoo / Kerosene 包走专用部署；与已部署修改器重复的包自动跳过，不重复部署；"
             "被覆盖的旧文件先备份，不删除其他文件；拒绝覆盖 VODKA 主程序。\n"
             f"Mod 文档原作者：{MOD_DOC_AUTHOR}（抖音）{MOD_DOC_URL}\n"
-            "建议先关闭 VODKA。是否开始自动部署？"
+            "建议先关闭游戏。是否开始自动部署？"
+            + self._lmb_warning_suffix(target)
         )
         if QMessageBox.question(self, "确认自动部署 Mod 压缩包", message,
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
@@ -2899,8 +4490,10 @@ class ModifierPage(QWidget):
             QMessageBox.information(
                 self, "Mod 自动部署完成",
                 "\n".join(lines)
-                + f"\n\n回到 VODKA 启动器刷新 Mods 列表并启用需要的 Mod。\n"
-                f"Mod 文档原作者：{MOD_DOC_AUTHOR}（抖音）\n{MOD_DOC_URL}",
+                + ("\n\n在 LMB 启动器的模组入口启用需要的 Mod 并实测；兼容性未验证。\n"
+                   if vodka_layout.target_kind(target) == "lmb" else
+                   "\n\n回到 VODKA 启动器刷新 Mods 列表并启用需要的 Mod。\n")
+                + f"Mod 文档原作者：{MOD_DOC_AUTHOR}（抖音）\n{MOD_DOC_URL}",
             )
 
         def failed(message):
@@ -3017,6 +4610,118 @@ class ModifierPage(QWidget):
         return path
 
 
+
+MOD_DOC_ITEMS = [
+    ('【游戏本体】GTA6大葱哥泄露', 'https://pan.quark.cn/s/b35941b0ada5', '启动器目前N卡推荐伏特加，A卡推荐LARP'),
+    ('【修改器】larp启动器专用 本人推荐用下面的Kerosene', 'https://pan.quark.cn/s/1d750ba4ffe8', ''),
+    ('【启动器】larp 1.4', 'https://pan.quark.cn/s/e76da1a9d62e', '当前最新版本支持N卡和A卡'),
+    ('larp闪退修复', 'https://pan.quark.cn/s/26016ac67079', 'LARP 闪退修复文件'),
+    ('跳过序章存档+100%通关存档', 'https://pan.quark.cn/s/92e24f711704', ''),
+    ('【修改器】Kerosene', 'https://pan.quark.cn/s/13d9115bf238', '当前最好用修改器之一 支持伏特加和larp'),
+    ('曼迪替换露西亚mod 可更换男女主外观', 'https://pan.quark.cn/s/b517c3be6865', '支持伏特加和larp'),
+    ('exe文件 game_scarlett_master.exe', 'https://pan.quark.cn/s/ad88dac34381', '缺exe文件的来这下'),
+    ('联机插件，依赖larp启动器', 'https://pan.quark.cn/s/817b39a3f56a', 'Bug较多，跟兄弟开黑跑跑图对枪还行'),
+    ('【启动器】vodka伏特加 当前最新0.7.6', 'https://pan.quark.cn/s/45bc9489c22d', '支持N/A卡，A卡优化还不完美'),
+    ('伏特加运行库全部文件', 'https://pan.quark.cn/s/ba4e119b6f50', '解压后全部文件拖启动器根目录'),
+    ('伏特加F9 F10菜单汉化', 'https://pan.quark.cn/s/a28281983e16', ''),
+    ('艾达王Mod 脸模替换女主', 'https://pan.quark.cn/s/4c82670b93c9', ''),
+    ('中文配音Mod', 'https://pan.quark.cn/s/709609b7c08b', ''),
+    ('女主体型调整Mod', 'https://pan.quark.cn/s/b62362f68d83', ''),
+    ('热咖啡Mod', 'https://pan.baidu.com/s/1rjmQLRCE8ui3RiRZltjnEA?pwd=csyx', '提取码 csyx，内置视频安装教程'),
+    ('艾什莉 克莱尔脸模Mod', 'https://pan.quark.cn/s/2d4ff5f536bb', ''),
+    ('超能力Mod', 'https://pan.quark.cn/s/df1736ba953a', '可飞行，镭射眼，冲击波等等'),
+    ('Menyoo修改器-刷车带预览图', 'https://pan.quark.cn/s/f0b8f20dddca', ''),
+    ('路人与电台字幕', 'https://pan.quark.cn/s/5a718a9b2eea', ''),
+    ('LMB启动器', 'https://pan.quark.cn/s/91c302db7eea', ''),
+    ('特狼谱Mod', 'https://pan.quark.cn/s/efa7820f92e3', ''),
+    ('DLC全解锁', 'https://pan.quark.cn/s/75aee00e1e03', ''),
+    ('蜘蛛侠Mod', 'https://pan.quark.cn/s/01c1c0e147a7', ''),
+    ('房产宠物MOD', 'https://pan.quark.cn/s/cb8adcb92b3c', ''),
+    ('一起跳舞', 'https://pan.quark.cn/s/79d6a178c51b', ''),
+    ('街区经营与地盘争夺', 'https://pan.quark.cn/s/2a2d7724053a', ''),
+    ('随身武器柜与数字快捷栏', 'https://pan.quark.cn/s/57db31de6cf9', ''),
+    ('附近收集品高亮', 'https://pan.quark.cn/s/06b42c8b390e', ''),
+    ('善恶业力与理智控制', 'https://pan.quark.cn/s/6e28f255b66f', ''),
+    ('蒂法-内含12套服装', 'https://pan.quark.cn/s/177f27ca84f1', ''),
+    ('车载电台轮盘与播客点播', 'https://pan.quark.cn/s/29082a29d2b0', ''),
+    ('极简车速与转速仪表', 'https://pan.quark.cn/s/2f1bf9112fa8', ''),
+    ('开局就可用作弊码', 'https://pan.quark.cn/s/a7ea553a3f0e', ''),
+    ('beautyLu-v0.4.7 角色切换妆容发型体型调整', 'https://pan.quark.cn/s/da156c72feaa', ''),
+    ('F9F10汉化 0.9版本及以上专用', 'https://pan.quark.cn/s/ab65639b5ecc', ''),
+    ('真实车标一键安装器', 'https://pan.quark.cn/s/4d47237686da', ''),
+    ('室内奔跑', 'https://pan.quark.cn/s/805452ffd8fa', ''),
+    ('电话激活飞行汽车', 'https://pan.quark.cn/s/0c7b5135977b', ''),
+    ('网易云音乐车载电台', 'https://pan.quark.cn/s/91d2fc46ffbe', ''),
+    ('现实热门车整合包（当前8台）', 'https://pan.quark.cn/s/ea9eecee6893', '小米/极氪/宝马/路特斯/奔驰/小鹏汇天'),
+    ('兰博基尼Revuelto', 'https://pan.quark.cn/s/564f16584510', ''),
+    ('奔驰AMG-C43', 'https://pan.quark.cn/s/dfe3330612a3', ''),
+    ('法拉利SF90', 'https://pan.quark.cn/s/84d797d6afaa', ''),
+    ('奥迪RS7-R', 'https://pan.quark.cn/s/51dd207f0200', ''),
+    ('布加迪ChironPurSport', 'https://pan.quark.cn/s/b3e9a97110b4', ''),
+    ('手机交友 约会系统热咖啡', 'https://pan.quark.cn/s/4601d32b80b3', ''),
+    ('露西亚新造型（换脸换发换身材）', 'https://pan.quark.cn/s/e770b7275751', ''),
+    ('Vicky 去掉纹身', 'https://pan.quark.cn/s/9067750fe90d', ''),
+    ('宝马 M4 替代 Cypher', 'https://pan.quark.cn/s/8523f9e12ad1', ''),
+    ('车辆槽位 Car Slots v0.6.1（额外100个存车位）', 'https://pan.quark.cn/s/71d3744a8e9a', ''),
+    ('房车安家', 'https://pan.quark.cn/s/7a1e03b84ee0', ''),
+    ('崔佛', 'https://pan.quark.cn/s/f671d03687be', ''),
+    ('迈阿密战术执勤 Mod 警察模组+SWAT军队模组', 'https://pan.quark.cn/s/92bdf32d2379', '玩法丰富，独立经济系统'),
+    ('钢铁侠MK85', 'https://pan.quark.cn/s/787ea0b34616', ''),
+    ('奥迪R8', 'https://pan.quark.cn/s/7b42916110f2', ''),
+    ('宝马M3旅行版', 'https://pan.quark.cn/s/f2194479e551', ''),
+    ('杜卡迪 Streetfighter V4 S', 'https://pan.quark.cn/s/2f7ef5801332', ''),
+    ('宝马 M5 竞速版', 'https://pan.quark.cn/s/03e88aa22c23', ''),
+    ('日产 GT-R R35 Rocket Bunny宽体', 'https://pan.quark.cn/s/0d033f09784a', ''),
+    ('长筒袜合集28款', 'https://pan.quark.cn/s/41791762e577', '商店可买，衣柜独立分类'),
+    ('vodka社区接棒后版本', 'https://pan.quark.cn/s/0e9affaf5a7e', '官方停更后其他团队继续做的版本'),
+]
+
+
+class ModPage(QWidget):
+    """Mod 部署专栏：重生游戏 Mod 文档全部条目 + 跳转口，下载后拖入任意位置自动部署。"""
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(14)
+        root.addWidget(PageTitle("Mod 部署", "Mod 文档原作者：重生游戏（抖音）· 点「打开下载」跳转网盘，下载后把压缩包拖到软件任意位置即可自动部署"))
+        card = Card()
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(22, 20, 22, 20)
+        layout.setSpacing(8)
+        head = QHBoxLayout()
+        title = QLabel(f"全部 Mod（{len(MOD_DOC_ITEMS)} 个）")
+        title.setObjectName("sectionTitle")
+        head.addWidget(title)
+        head.addStretch(1)
+        doc_button = QPushButton("打开原 Mod 文档")
+        doc_button.setProperty("secondary", True)
+        doc_button.clicked.connect(lambda: (self.append_log("打开原 Mod 文档（重生游戏）"), QDesktopServices.openUrl(QUrl(MOD_DOC_URL))))
+        head.addWidget(doc_button)
+        layout.addLayout(head)
+        for name, url, note in MOD_DOC_ITEMS:
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            label = QLabel(name + (f"\n{note}" if note else ""))
+            label.setWordWrap(True)
+            row.addWidget(label, 1)
+            button = QPushButton("打开下载")
+            button.setProperty("secondary", True)
+            button.clicked.connect(lambda checked=False, u=url, n=name: (self.append_log(f"打开下载：{n}"), QDesktopServices.openUrl(QUrl(u))))
+            row.addWidget(button)
+            layout.addLayout(row)
+        root.addWidget(card)
+        self.log_panel = PageLogPanel("Mod 日志 // LOG", "打开下载、跳转文档等操作会记录在这里；报错时点「复制日志」发给作者排查。")
+        self.log = self.log_panel.log
+        root.addWidget(self.log_panel)
+        root.addStretch(1)
+
+    def append_log(self, text):
+        self.log_panel.append_log(text)
+
+
 class RuntimePage(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -3031,13 +4736,17 @@ class RuntimePage(QWidget):
         root.setSpacing(14)
         root.addWidget(PageTitle(
             "运行库检查与修复",
-            "按当前 VODKA 包内官方清单逐项核验文件与 SHA256，并检查系统组件；缺失或校验不符可一键修复（官方与 Vodka Continued 等分支通用）。",
+            "VODKA 按包内官方清单逐项核验文件与 SHA256 并检查系统组件，缺失可一键修复；LMB 做关键文件完整性检查，VODKA 专属运行库显示不适用。",
         ))
+        self.smart_banner = QLabel("智能检测：点「自动查找」后汇总全部安装、显卡推荐与修复建议。")
+        self.smart_banner.setObjectName("summaryBanner")
+        self.smart_banner.setWordWrap(True)
+        root.addWidget(self.smart_banner)
         card = Card()
         lay = QVBoxLayout(card)
         lay.setContentsMargins(18, 16, 18, 16)
         lay.setSpacing(8)
-        self.root_row = PathRow("VODKA 目录")
+        self.root_row = PathRow("VODKA / LMB 目录")
         detected = backend.detect_existing_install()
         self.root_row.setText(str(detected or ""))
         self.root_row.edit.editingFinished.connect(self._update_root_status)
@@ -3046,7 +4755,7 @@ class RuntimePage(QWidget):
         find_row = QHBoxLayout()
         find_row.setContentsMargins(122, 0, 0, 0)
         find_row.setSpacing(10)
-        self.find_button = QPushButton("自动查找 VODKA 目录")
+        self.find_button = QPushButton("自动查找 VODKA / LMB 目录")
         self.find_button.setProperty("secondary", True)
         self.find_button.clicked.connect(lambda: self.auto_locate(silent=False))
         self.locate_status = QLabel("进入本页后自动扫描所有磁盘，与一键部署寻找文件夹同一流程（最新全量包 → 已解压的 VODKA 目录 → 启动器配置 / 快捷方式 / 非系统盘）")
@@ -3061,6 +4770,10 @@ class RuntimePage(QWidget):
         self.root_status.setContentsMargins(122, 0, 0, 0)
         self.root_status.setWordWrap(True)
         lay.addWidget(self.root_status)
+        self.dir_compare = QLabel("")
+        self.dir_compare.setWordWrap(True)
+        self.dir_compare.setContentsMargins(122, 0, 0, 0)
+        lay.addWidget(self.dir_compare)
 
         options = QHBoxLayout()
         self.optional = QCheckBox("同时检查可选组件（DLSS RR、Late Warp、INT8）")
@@ -3069,12 +4782,17 @@ class RuntimePage(QWidget):
         self.repair_button = QPushButton("一键修复")
         self.repair_button.setToolTip("修复缺失或校验不符的运行库文件：先用内置离线运行库包重装并校验 SHA256，必要时联网按当前清单补齐；VC++ / WebView2 缺失时下载微软官方安装包并静默安装")
         self.repair_button.clicked.connect(self.start_repair)
+        self.unlock_button = QPushButton("修复启动器打不开（清会话锁）")
+        self.unlock_button.setProperty("secondary", True)
+        self.unlock_button.setToolTip("关游戏后再开启动器提示“会话正在使用中 / could not open the launcher window”时点这里：结束残留的 VODKA 进程并清理启动器会话锁文件")
+        self.unlock_button.clicked.connect(self.clear_session_lock)
         self.export_button = QPushButton("导出检查报告")
         self.export_button.setProperty("secondary", True)
         self.export_button.setEnabled(False)
         self.export_button.clicked.connect(self.export_current)
         options.addWidget(self.optional)
         options.addStretch(1)
+        options.addWidget(self.unlock_button)
         options.addWidget(self.export_button)
         options.addWidget(self.check_button)
         options.addWidget(self.repair_button)
@@ -3084,6 +4802,7 @@ class RuntimePage(QWidget):
         self.status_label.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.status_label)
         root.addWidget(card)
+
         self.summary = QLabel("尚未检查")
         self.summary.setObjectName("summaryBanner")
         self.summary.setWordWrap(True)
@@ -3097,8 +4816,32 @@ class RuntimePage(QWidget):
         self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.tree.header().setSectionResizeMode(2, QHeaderView.Stretch)
         root.addWidget(self.tree, 1)
+        self.log_panel = PageLogPanel("运行库日志 // LOG", "目录定位、检查与一键修复过程会显示在这里；报错时点「复制日志」发给作者排查。")
+        self.log = self.log_panel.log
+        root.addWidget(self.log_panel)
         self._update_root_status()
         # 自动检索在进入本页时触发（MainWindow.navigate），与一键部署扫描互不抢占
+
+    def append_log(self, text):
+        self.log_panel.append_log(text)
+
+
+    def clear_session_lock(self):
+        answer = QMessageBox.question(
+            self, "修复启动器打不开（清会话锁）",
+            "这会结束残留的 VODKA 游戏和启动器进程，并清理启动器会话锁文件。\n"
+            "如果游戏还开着，请先存档退出。继续吗？",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes:
+            return
+        result = backend.clear_launcher_session_lock()
+        killed = "、".join(result["killed"]) or "无残留进程"
+        message = f"已清理：结束进程 {killed}；删除锁文件 {len(result['removed'])} 个。"
+        if result["errors"]:
+            message += "\n部分失败：" + "；".join(result["errors"])
+        message += "\n现在重新打开 VODKA 启动器试试；还打不开就重启电脑。"
+        self.status_label.setText(message)
+        QMessageBox.information(self, "修复启动器打不开（清会话锁）", message)
 
     def _set_busy(self, busy):
         self._busy = bool(busy)
@@ -3109,19 +4852,38 @@ class RuntimePage(QWidget):
 
     def _update_root_status(self):
         text = self.root_row.text().strip()
+        detected = backend.detect_existing_install()
+        if hasattr(self, "dir_compare"):
+            if detected and text and not _same_dir(text, detected):
+                self.dir_compare.setText(f"⚠ 目录不一致！启动器当前目录：{detected}　|　检查目录：{text}　—— 检查/修复的是检查目录，启动器里仍可能显示缺失。")
+                self.dir_compare.setStyleSheet("color:#ffb020;font-weight:800;")
+            elif detected:
+                self.dir_compare.setText(f"启动器当前目录：{detected}　|　检查目录：{text or '未选择'}　✓ 一致")
+                self.dir_compare.setStyleSheet("color:#00ffc8;font-weight:700;")
+            else:
+                self.dir_compare.setText(f"启动器当前目录：未检测到（启动器未运行过或配置缺失）　|　检查目录：{text or '未选择'}")
+                self.dir_compare.setStyleSheet("")
         if not text:
             self.root_status.setText("")
             return
         target = Path(text)
-        if target.is_dir() and vodka_layout.is_vodka_dir(target):
+        if target.is_dir() and vodka_layout.is_lmb_dir(target):
+            ready_text = "已完成 Prepare" if vodka_layout.lmb_ready(target) else "还没完成首次 Prepare to Play（larp.exe 未生成）"
+            self.root_status.setText(
+                f"已识别：{vodka_layout.branch_display(target)} v{backend.installed_version_text(target)}"
+                f"（larp-launcher.exe，{ready_text}）；VODKA 专属运行库不适用，只查关键文件")
+            if hasattr(self, "dir_compare"):
+                self.dir_compare.setText(f"LMB 目录：{text}（不与 VODKA 启动器配置对账）")
+                self.dir_compare.setStyleSheet("color:#00ffc8;font-weight:700;")
+        elif target.is_dir() and vodka_layout.is_vodka_dir(target):
             pair = vodka_layout.expected_pair_names(target)
             self.root_status.setText(
                 f"已识别：{vodka_layout.branch_display(target)}（{pair[0]} + {pair[1]}）"
             )
         elif target.is_dir():
-            self.root_status.setText("该文件夹里没有成对的 VODKA 主程序与启动器（官方 vodka.exe + vodka-launcher.exe，或分支如 vodka-continued.exe + vodka-continued-launcher.exe）")
+            self.root_status.setText("该文件夹里没有可识别的 VODKA / LMB 安装（VODKA 需主程序+启动器成对，LMB 需 larp-launcher.exe + tools\\larp_runtime.dll）")
         else:
-            self.root_status.setText("目录不存在，请点“自动查找 VODKA 目录”或“浏览”重新选择")
+            self.root_status.setText("目录不存在，请点“自动查找 VODKA / LMB 目录”或“浏览”重新选择")
 
     def set_root(self, path):
         if path:
@@ -3154,15 +4916,30 @@ class RuntimePage(QWidget):
             self._locating = False
             self.find_button.setEnabled(not self._busy)
             root = result.get("root")
+            try:
+                installs = backend.find_all_installs(result.get("packages") or ())
+                self.smart_banner.setText(backend.smart_summary(installs, root or self.root_row.text().strip()))
+                self.append_log(self.smart_banner.text())
+            except Exception:
+                pass
             if root:
                 self.set_root(root)
+                detected = result.get("detected")
+                if detected and _same_dir(detected, root):
+                    try:
+                        detected_version = backend.installed_version_text(root)
+                        info = backend.create_desktop_shortcut_info(
+                            root, version=detected_version if detected_version != "未知" else "")
+                        self.append_log(f"智能检测已确认启动器当前目录，桌面快捷方式已覆盖更新：{info['shortcut']} → 目标 {info['target']}，工作目录 {info['working_dir']}")
+                    except Exception as exc:
+                        self.append_log("桌面快捷方式更新失败：" + str(exc))
                 branch = vodka_layout.branch_display(root)
                 self.locate_status.setText(f"已自动定位 {branch}：{root}（{result.get('how', '')}）")
-                self.app.deploy_page.append_log(f"运行库检查：已自动定位 {branch} 目录：{root}（{result.get('how', '')}）")
+                self.append_log(f"运行库检查：已自动定位 {branch} 目录：{root}（{result.get('how', '')}）")
             else:
                 self.locate_status.setText("未自动找到 VODKA 目录：可放入全量包后重试，或手动选择包含成对主程序与启动器的文件夹")
                 if not silent:
-                    self.app.deploy_page.append_log("运行库检查：未自动找到 VODKA 目录。")
+                    self.append_log("运行库检查：未自动找到 VODKA 目录。")
                     QMessageBox.information(
                         self, "未找到 VODKA 目录",
                         "没有自动找到 VODKA 目录。\n请确认已放入官方或第三方分支（如 vodka-continued）全量包并完成解压，或点“浏览”手动选择含主程序与启动器的文件夹。",
@@ -3172,7 +4949,7 @@ class RuntimePage(QWidget):
             self._locating = False
             self.find_button.setEnabled(not self._busy)
             self.locate_status.setText("自动查找未完成，可点击“自动查找 VODKA 目录”重试")
-            self.app.deploy_page.append_log("运行库检查：自动查找目录失败：" + message)
+            self.append_log("运行库检查：自动查找目录失败：" + message)
             if not silent:
                 QMessageBox.warning(self, "自动查找未完成", "自动查找 VODKA 目录失败：\n\n" + message)
 
@@ -3191,8 +4968,14 @@ class RuntimePage(QWidget):
             return
         path = self.root_row.text().strip()
         if not path:
-            QMessageBox.warning(self, "缺少目录", "请先点“自动查找 VODKA 目录”或“浏览”选择 VODKA 所在目录。")
+            QMessageBox.warning(self, "缺少目录", "请先点“自动查找 VODKA / LMB 目录”或“浏览”选择所在目录。")
             return
+        chosen = confirm_dir_matches_launcher(self, path, "检查")
+        if chosen is None:
+            return
+        if not _same_dir(chosen, path):
+            path = chosen
+            self.set_root(path)
         self._set_busy(True)
         self.status_label.setText("正在检查运行库……")
         include_optional = self.optional.isChecked()
@@ -3204,7 +4987,7 @@ class RuntimePage(QWidget):
         def failed(message):
             self._set_busy(False)
             self.status_label.setText("检查未完成")
-            self.app.deploy_page.append_log("运行库检查失败：" + message)
+            self.append_log("运行库检查失败：" + message)
             QMessageBox.warning(self, "运行库检查未完成", "检查没有执行完成：\n\n" + message)
 
         worker = self.app.run_task(
@@ -3218,7 +5001,24 @@ class RuntimePage(QWidget):
             return
         path = self.root_row.text().strip()
         if not path or not Path(path).is_dir():
-            QMessageBox.warning(self, "缺少目录", "请先点“自动查找 VODKA 目录”或“浏览”选择有效的 VODKA 目录，再点“一键修复”。")
+            QMessageBox.warning(self, "缺少目录", "请先点“自动查找 VODKA / LMB 目录”或“浏览”选择有效目录，再点“一键修复”。")
+            return
+        chosen = confirm_dir_matches_launcher(self, path, "修复")
+        if chosen is None:
+            return
+        if not _same_dir(chosen, path):
+            path = chosen
+            self.set_root(path)
+        if vodka_layout.is_lmb_dir(path):
+            answer = QMessageBox.question(
+                self, "LMB 完整性检查",
+                f"LMB 目录：\n{path}\n\n"
+                "VODKA 专属运行库（DLSS/MFG 等）对 LMB 不适用，不会安装。\n"
+                "这里只检查 LMB 关键文件；缺失时请用 LMB 全量包覆盖更新或重新部署补齐。\n\n是否继续检查？",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+            if answer != QMessageBox.Yes:
+                return
+            self.start_check()
             return
         answer = QMessageBox.question(
             self, "一键修复运行库",
@@ -3269,9 +5069,16 @@ class RuntimePage(QWidget):
                 summary_text = f"一键修复完成：已修复 {fixed_count} 项，仍有 {len(required_left)} 项必需项需处理（见下方列表与修复报告）。"
             else:
                 summary_text = f"一键修复未改动任何项目：仍有 {len(required_left)} 项必需项需处理，请按修复报告的建议手动处理。"
+            try:
+                repaired_version = backend.installed_version_text(path)
+                info = backend.create_desktop_shortcut_info(
+                    path, version=repaired_version if repaired_version != "未知" else "")
+                self.append_log(f"修复后桌面快捷方式已覆盖更新：{info['shortcut']} → 目标 {info['target']}，工作目录 {info['working_dir']}")
+            except Exception as exc:
+                self.append_log("桌面快捷方式更新失败：" + str(exc))
             self.summary.setText(summary_text)
             self.status_label.setText("一键修复完成")
-            self.app.deploy_page.append_log(summary_text + (f" 修复报告：{report_path}" if report_path else ""))
+            self.append_log(summary_text + (f" 修复报告：{report_path}" if report_path else ""))
             tips = [summary_text]
             if remaining:
                 tips.append("仍需处理：")
@@ -3289,7 +5096,7 @@ class RuntimePage(QWidget):
             self._set_busy(False)
             self.status_label.setText("一键修复未完成")
             self.summary.setText("一键修复未完成：" + message)
-            self.app.deploy_page.append_log("一键修复失败：" + message)
+            self.append_log("一键修复失败：" + message)
             QMessageBox.warning(self, "一键修复未完成", "一键修复没有执行完成：\n\n" + message)
 
         worker = self.app.run_task(task, on_done=on_done, on_error=failed, busy_text="正在一键修复运行库")
@@ -3304,7 +5111,7 @@ class RuntimePage(QWidget):
         self.summary.setProperty("ok", report["passed"])
         self.summary.style().unpolish(self.summary)
         self.summary.style().polish(self.summary)
-        labels = {"ok": "正常", "missing": "缺失", "mismatch": "校验不符", "skipped": "可选未装"}
+        labels = {"ok": "正常", "missing": "缺失", "mismatch": "校验不符", "skipped": "跳过/不适用"}
         colors = {"ok": "#16856b", "missing": "#d14343", "mismatch": "#d14343", "skipped": "#8a94a6"}
         for item in report["items"]:
             status = item["status"]
@@ -3316,7 +5123,11 @@ class RuntimePage(QWidget):
             row.setForeground(0, QColor(colors.get(status, "#5c6678")))
             row.setToolTip(2, item.get("path", ""))
             self.tree.addTopLevelItem(row)
-        self.app.deploy_page.append_log(report["summary"])
+        self.append_log(report["summary"])
+        try:
+            self.smart_banner.setText(backend.smart_summary(backend.find_all_installs(), report.get("root"), report))
+        except Exception:
+            pass
 
     def export_current(self):
         if not self.report:
@@ -3422,6 +5233,149 @@ class NumberSpin(QWidget):
         self._render()
 
 
+
+class CompatPage(QWidget):
+    """DLSS5 + MFG 兼容补丁独立页（作者：华 / 凌柒穗）。"""
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(14)
+        root.addWidget(PageTitle(
+            "DLSS5 + MFG 兼容",
+            "RTX 40 系专用：同时开启 DLSS 5 神经渲染与 MFG 多帧生成 3x/4x，不再崩溃。补丁作者：华 / 凌柒穗。",
+        ))
+        dir_card = Card()
+        dir_lay = QVBoxLayout(dir_card)
+        dir_lay.setContentsMargins(18, 16, 18, 16)
+        dir_lay.setSpacing(8)
+        self.root_row = PathRow("VODKA 目录")
+        detected = backend.detect_existing_install()
+        self.root_row.setText(str(detected or ""))
+        self.root_row.edit.editingFinished.connect(self.refresh_compat_status)
+        dir_lay.addWidget(self.root_row)
+        hint = QLabel("选择要安装补丁的 VODKA 文件夹（与运行库检查页同一个目录）；LMB 不适用本补丁。操作前请完全关闭游戏和启动器。")
+        hint.setObjectName("mutedSmall")
+        hint.setWordWrap(True)
+        dir_lay.addWidget(hint)
+        root.addWidget(dir_card)
+        # ---- DLSS5 + MFG 4x 兼容补丁（作者：华 / 凌柒穗）
+        compat_card = Card()
+        compat_lay = QVBoxLayout(compat_card)
+        compat_lay.setContentsMargins(18, 14, 18, 14)
+        compat_lay.setSpacing(6)
+        compat_title = QLabel("DLSS5 + MFG 4x 兼容补丁 v20 · 补丁作者：华 / 凌柒穗")
+        compat_title.setObjectName("sectionTitle")
+        compat_lay.addWidget(compat_title)
+        compat_desc = QLabel(
+            "解决了 RTX 40 系不能同时使用 MFG 多帧生成和 DLSS 5 的崩溃问题，神经渲染强度可开到 100%。仍会有微微闪烁，但是可以接受；鬼影与影子黄边已消除。\n"
+            "基于 VODKA v0.9.2 源码构建，安装即以 compat exe 替代原主程序（Vodka Continued 独有功能没有，游戏本体与运行库共用）；"
+            "RTX 20/30 系不适用，RTX 50 系原生支持不需要。卸载一键切回原 exe。操作前请完全关闭游戏和启动器。"
+        )
+        compat_desc.setObjectName("muted")
+        compat_desc.setWordWrap(True)
+        compat_lay.addWidget(compat_desc)
+        compat_row = QHBoxLayout()
+        compat_row.setSpacing(10)
+        self.compat_status = QLabel("")
+        self.compat_status.setObjectName("mutedSmall")
+        self.compat_status.setWordWrap(True)
+        self.compat_install_button = QPushButton("一键安装兼容补丁")
+        self.compat_install_button.clicked.connect(self.install_compat_patch)
+        self.compat_uninstall_button = QPushButton("卸载（切回原 exe）")
+        self.compat_uninstall_button.setProperty("secondary", True)
+        self.compat_uninstall_button.clicked.connect(self.uninstall_compat_patch)
+        compat_row.addWidget(self.compat_status, 1)
+        compat_row.addWidget(self.compat_uninstall_button)
+        compat_row.addWidget(self.compat_install_button)
+        compat_lay.addLayout(compat_row)
+        root.addWidget(compat_card)
+        self.log_panel = PageLogPanel("兼容补丁日志 // LOG", "安装 / 卸载过程会显示在这里；报错时点「复制日志」发给作者排查。")
+        self.log = self.log_panel.log
+        root.addWidget(self.log_panel)
+        root.addStretch(1)
+        self.refresh_compat_status()
+
+    def append_log(self, text):
+        self.log_panel.append_log(text)
+
+    def refresh_compat_status(self):
+        try:
+            state = compat_patch.status(self.root_row.text().strip())
+        except Exception as exc:
+            self.compat_status.setText(f"状态检测失败：{exc}")
+            return
+        series = state["series"]
+        if series == 40:
+            gpu_text = f"显卡 {state['gpu']}（RTX 40 系，适用）"
+        elif series in (20, 30):
+            gpu_text = f"显卡 {state['gpu']}（RTX {series} 系，不适用）"
+        elif series == 50:
+            gpu_text = f"显卡 {state['gpu']}（RTX 50 系，原生支持，不需要）"
+        else:
+            gpu_text = f"显卡 {state['gpu'] or '未识别'}（补丁仅适用于 RTX 40 系）"
+        installed_text = "当前已安装 compat 补丁" if state["installed"] else "当前未安装"
+        package_text = "" if state["package_available"] else "；警告：内置补丁包缺失"
+        if not state.get("applicable", True):
+            self.compat_status.setText(state.get("not_applicable_reason") or "不适用：当前目录不是 VODKA。")
+            self.compat_install_button.setEnabled(False)
+            self.compat_uninstall_button.setEnabled(False)
+            return
+        self.compat_status.setText(f"{gpu_text}；{installed_text}{package_text}")
+        self.compat_install_button.setEnabled(series not in (20, 30, 50) and not state["installed"])
+        self.compat_uninstall_button.setEnabled(state["installed"] or state["exe_present"])
+
+    def install_compat_patch(self):
+        root = self.root_row.text().strip()
+        if not root:
+            QMessageBox.warning(self, "DLSS5 + MFG 4x 兼容补丁", "请先选择 VODKA 目录。")
+            return
+        answer = QMessageBox.question(
+            self, "一键安装兼容补丁",
+            "补丁作者：华 / 凌柒穗\n\n"
+            f"将把 compat exe 与启动脚本写入：\n{root}\n"
+            "并备份、修改启动器配置指向 compat exe，桌面创建启动快捷方式。\n"
+            "基于 v0.9.2 替代原主程序，Continued 独有功能没有；仍会有微微闪烁，但是可以接受。\n"
+            "请确认游戏和启动器已完全关闭。继续吗？",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            result = compat_patch.install(root, log=self.append_log)
+        except Exception as exc:
+            QMessageBox.warning(self, "一键安装兼容补丁", str(exc))
+            self.append_log(f"兼容补丁安装失败：{exc}")
+            return
+        self.refresh_compat_status()
+        QMessageBox.information(
+            self, "一键安装兼容补丁",
+            "安装完成。以后用桌面「VODKA DLSS5+MFG兼容」快捷方式启动（必须经启动脚本，环境变量才生效），"
+            "游戏里开启 DLSS 插帧 4x + 神经渲染即可，强度可开 100%。\n"
+            f"原配置备份：{result['config_backup']}")
+
+    def uninstall_compat_patch(self):
+        root = self.root_row.text().strip()
+        if not root:
+            QMessageBox.warning(self, "DLSS5 + MFG 4x 兼容补丁", "请先选择 VODKA 目录。")
+            return
+        answer = QMessageBox.question(
+            self, "卸载兼容补丁",
+            "将把启动器配置切回原 exe，并删除 compat exe、启动脚本与桌面快捷方式。\n"
+            "请确认游戏和启动器已完全关闭。继续吗？",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            result = compat_patch.uninstall(root, log=self.append_log)
+        except Exception as exc:
+            QMessageBox.warning(self, "卸载兼容补丁", str(exc))
+            self.append_log(f"兼容补丁卸载失败：{exc}")
+            return
+        self.refresh_compat_status()
+        QMessageBox.information(self, "卸载兼容补丁", f"已切回原 exe：{result['restored_exe']}")
+
+
 class PagefilePage(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -3437,7 +5391,7 @@ class PagefilePage(QWidget):
         body.setSpacing(16)
         left = Card()
         lay = QVBoxLayout(left)
-        lay.setContentsMargins(18, 18, 18, 18)
+        lay.setContentsMargins(22, 20, 22, 20)
         lay.setSpacing(9)
         title = QLabel("当前设置")
         title.setObjectName("sectionTitle")
@@ -3532,7 +5486,7 @@ class PagefilePage(QWidget):
 
         right = Card()
         right_lay = QVBoxLayout(right)
-        right_lay.setContentsMargins(18, 18, 18, 18)
+        right_lay.setContentsMargins(22, 20, 22, 20)
         guide_title = QLabel("虚拟内存调整参考图")
         guide_title.setObjectName("sectionTitle")
         right_lay.addWidget(guide_title)
@@ -3550,7 +5504,13 @@ class PagefilePage(QWidget):
         right_lay.addWidget(self.guide, 1, Qt.AlignCenter)
         body.addWidget(right, 2)
         root.addLayout(body, 1)
+        self.log_panel = PageLogPanel("虚拟内存日志 // LOG", "分页文件读取、写入与回读确认会显示在这里；报错时点「复制日志」发给作者排查。")
+        self.log = self.log_panel.log
+        root.addWidget(self.log_panel)
         QTimer.singleShot(200, self.refresh)
+
+    def append_log(self, text):
+        self.log_panel.append_log(text)
 
     def refresh(self):
         self.app.run_task(
@@ -3687,15 +5647,15 @@ class PagefilePage(QWidget):
             self.auto_button.setEnabled(True)
             self.refresh()
             if args[3]:
-                self.app.deploy_page.append_log("已恢复 Windows 自动管理分页文件，重启计算机后生效")
+                self.append_log("已恢复 Windows 自动管理分页文件，重启计算机后生效")
             else:
-                self.app.deploy_page.append_log(f"虚拟内存已写入并回读确认：{args[0]} 盘 初始 {args[1]} MB / 最大 {args[2]} MB，重启计算机后生效")
+                self.append_log(f"虚拟内存已写入并回读确认：{args[0]} 盘 初始 {args[1]} MB / 最大 {args[2]} MB，重启计算机后生效")
             QMessageBox.information(self, "设置完成", f"虚拟内存设置已写入并回读确认，重启计算机后生效。\n\n原设置备份：{backup}")
 
         def failed(message):
             self.apply_button.setEnabled(True)
             self.auto_button.setEnabled(True)
-            self.app.deploy_page.append_log("虚拟内存设置失败：" + message)
+            self.append_log("虚拟内存设置失败：" + message)
             box = QMessageBox(self)
             box.setIcon(QMessageBox.Warning)
             box.setWindowTitle("设置失败")
@@ -3718,17 +5678,17 @@ class HelpPage(QWidget):
         lay.setContentsMargins(22, 22, 22, 22)
         text = QLabel(
             "0. 桌面快捷方式与软件更新报告\n"
-            "每次运行本软件（目录版 EXE）会自动在桌面生成/更新固定同名的“VODKA 一键部署助手.lnk”快捷方式（指向当前运行的程序，描述带版本号）；以后运行更新的版本会自动覆盖旧快捷方式指向新版，并清理桌面旧版本号的部署助手快捷方式。页面最上方“软件更新报告”卡片显示本软件最近更新内容，点“生成并打开软件更新报告”会生成报告文件并打开，报告保存在 %LOCALAPPDATA%\\VodkaDeployer\\reports\\软件更新报告-v版本号.txt。\n\n"
+            "每次运行本软件（目录版 EXE）会自动在桌面生成/更新固定同名的“VODKA 一键部署助手.lnk”快捷方式（指向当前运行的程序，描述带版本号）；以后运行更新的版本会自动覆盖旧快捷方式指向新版，并清理桌面旧版本号的部署助手快捷方式。一键部署页底部快捷条有「桌面快捷方式」按钮，点一下同时在桌面放置/刷新启动器（带分支+版本名）与部署助手两个快捷方式，旧快捷方式自动清理；找不到 VODKA 目录时只放部署助手那个并弹窗说明。页面最上方“软件更新报告”卡片显示本软件最近更新内容，点“生成并打开软件更新报告”会生成报告文件并打开，报告保存在 %LOCALAPPDATA%\\VodkaDeployer\\reports\\软件更新报告-v版本号.txt。\n\n"
             "1. 准备 VODKA 官方全量包\n"
             "软件启动后自动扫描所有本地磁盘（桌面、下载、文档及各盘文件夹），找到多个全量包时按版本号自动选用最新版；也可点“扫描全量包”重新扫描或手动选择文件夹。文件名或所在文件夹带版本号均可（如 vodka-win64-v0.9.2.zip、VODKA-v0.9.2\\vodka-win64.zip），不使用源码包、运行库包或单独 Setup 安装器。已检测到原 VODKA 目录时，安装目标默认直接使用原目录，保留 mods、配置等额外文件；没有检测到原目录时，安装目标默认放在最新全量包所在文件夹（本体文件夹），不再放到桌面。\n\n"
             "2. 内置离线运行库\n"
-            "已内置 Ling 制作的 VODKA 0.9.0 一键运行库包，自动安装必选及全部可选组件，无需另行选择工具。安装器会在复制前后校验 SHA256，相同文件跳过，不同旧文件先备份。内置副本另按 0.9.2 官方清单补齐 7 个许可文本；若与当前 VODKA 官方必需清单仍有差异，再联网执行 get-runtimes.ps1 补齐。\n\n"
+            "已内置按当前清单制作的离线运行库包，自动安装必选及全部可选组件，无需另行选择工具。安装器会在复制前后校验 SHA256，相同文件跳过，不同旧文件先备份；若与当前 VODKA 清单（含可选组件）仍有差异，再联网执行 get-runtimes.ps1 补齐。\n\n"
             "3. NVIDIA 自动化边界\n"
             "着色器缓存通过 NVIDIA 官方 NVAPI 直接设置并回读验证。驱动状态优先通过 NVIDIA App 官方本地接口查询；其公开接口不支持自动安装驱动，只有检测到新版驱动时才打开 NVIDIA App 驱动页（会先出现黑底只有 NVIDIA 图标的加载画面，属 NVIDIA App 自身启动画面，稍等进入即可；无更新时不会弹窗），安装后点击继续。不会把打开页面误报为更新完成。\n\n"
             "4. 打开启动器与检查\n"
-            "四步流程的每一步右上角都有“单独执行”按钮：可以只解压全量包、只安装运行库、只做 NVIDIA 优化、或只打开启动器并检查，按需单独执行；也可以直接点“开始一键部署”一次跑完四步。一键部署时会先检查安装目标/本体文件夹里是否已有解压好的 VODKA 目录（vodka.exe + vodka-launcher.exe）：有且版本不早于最新全量包时直接跳过第 1 步解压，从第 2 步继续；若全量包版本更新则仍会解压新版。解压时如果压缩包内没有顶层文件夹，软件会自动建立专用文件夹（如 VODKA-v0.9.2-vodka-win64），启动器文件不会散落在目标目录里；目标是原 VODKA 目录时直接覆盖原目录。解压并安装运行库后，软件在桌面创建带版本号的“VODKA 启动器”快捷方式，并只打开 VODKA 启动器（不会自动启动游戏）；随后按包内官方清单检查必需文件及 SHA256，同时检查 VC++、WebView2、DirectX 和 PowerShell，报告缺失与校验不符项。\n\n"
+            "四步流程的每一步右上角都有“单独执行”按钮：可以只解压全量包、只安装运行库、只做 NVIDIA 优化、或只打开启动器并检查，按需单独执行；也可以直接点“开始一键部署”一次跑完四步。一键部署时会先检查安装目标/本体文件夹里是否已有解压好的 VODKA 目录（vodka.exe + vodka-launcher.exe）：有且版本不早于最新全量包时直接跳过第 1 步解压，从第 2 步继续；若全量包版本更新则仍会解压新版。解压时如果压缩包内没有顶层文件夹，软件会自动建立专用文件夹（如 VODKA-v0.9.2-vodka-win64），启动器文件不会散落在目标目录里；目标是原 VODKA 目录时直接覆盖原目录。解压并安装运行库后，软件在桌面创建对应分支+版本的启动器快捷方式（如官方“VODKA 启动器 v0.7.1”、Vodka Continued“Vodka Continued 启动器 v1.1.3”、RDNA 同理），旧版本/旧分支的启动器快捷方式自动清理，启动器配置同步指向刚部署版本的主程序（写前备份原配置），并只打开对应启动器（不会自动启动游戏）；随后按包内官方清单检查必需文件及 SHA256，同时检查 VC++、WebView2、DirectX 和 PowerShell，报告缺失与校验不符项。\n\n"
             "5. VODKA 更新与虚拟内存\n"
-            "VODKA 更新先备份被覆盖文件，不删除存档、配置或缓存。更新页可点“获取官网版本”从官网/官方镜像读取版本列表（官网不可用时自动改用官方镜像站上的社区备份并明确标注），选择版本后点“下载并选中”下载全量包并自动校验 SHA256；右上角“最新更新内容报告在这里”按钮可跳转到作者的抖音主页。虚拟内存页提供与右侧参考图对应的常用档位（8G 内存 8192 / 12288、16G 内存 16384 / 24576、32G 内存 32768 / 49152），点档位只会填入初始大小和最大值，仍需点击“应用设置”确认。修改需要管理员授权，原设置保存在本软件报告目录，重启后生效；“高级系统设置”会请求管理员授权后打开 Windows 的“系统属性 → 高级”窗口。\n\n"
+            "VODKA 更新先备份被覆盖文件，不删除存档、配置或缓存。更新/回退完成后桌面自动放对应分支+版本的启动器快捷方式（如从 Vodka Continued 1.1.3 回退官方 0.7.1，桌面就是“VODKA 启动器 v0.7.1”），旧版本/旧分支快捷方式自动清理，启动器配置同步指向刚更新版本的主程序（写前备份原配置）。更新页拖入或选择已有的官方 / Vodka Continued 等分支全量包后点“备份并覆盖更新”；右上角“最新更新内容报告在这里”按钮可跳转到作者的抖音主页。虚拟内存页提供与右侧参考图对应的常用档位（8G 内存 8192 / 12288、16G 内存 16384 / 24576、32G 内存 32768 / 49152），点档位只会填入初始大小和最大值，仍需点击“应用设置”确认。修改需要管理员授权，原设置保存在本软件报告目录，重启后生效；“高级系统设置”会请求管理员授权后打开 Windows 的“系统属性 → 高级”窗口。\n\n"
             "6. 修改器部署（Menyoo / Kerosene / 自带压缩包）— 官方 VODKA 与 Vodka Continued 等分支通用\n"
             "在“修改器部署”页先选择要装的修改器，再确认 VODKA 目录与对应选项，点击右上角部署按钮。页面会自动定位并识别分支（官方版或如 Vodka Continued：vodka-continued.exe + vodka-continued-launcher.exe），修改器部署、运行中拦截、主程序保护、旧文件备份与 SHA256 校验全部按当前分支处理。\n"
             "Menyoo DX12 v4.1.0：可选完整版 / 单人修改器 / 联机合作与 Chaos 插件，只写入 mods\\ 目录（MenyooDX12.dll + menyooStuff\\），不改 dxgi.dll / version.dll / 游戏本体；被覆盖的旧文件先备份到 mods.bak-menyoo-<时间>。部署后在 VODKA / Vodka Continued 启动器刷新 Mods 列表并启用 MenyooDX12，进游戏按 F4 呼出。\n"
@@ -3748,7 +5708,7 @@ class HelpPage(QWidget):
 
         report_card = Card()
         report_lay = QVBoxLayout(report_card)
-        report_lay.setContentsMargins(22, 18, 22, 18)
+        report_lay.setContentsMargins(22, 20, 22, 20)
         report_lay.setSpacing(9)
         report_title = QLabel(f"软件更新报告（本软件 v{APP_VERSION}）")
         report_title.setObjectName("sectionTitle")
@@ -3769,7 +5729,14 @@ class HelpPage(QWidget):
         report_lay.addLayout(report_row)
         root.insertWidget(1, report_card)
         root.addWidget(card)
+        self.log_panel = PageLogPanel("说明日志 // LOG", "更新报告生成等操作会记录在这里；报错时点「复制日志」发给作者排查。")
+        self.log = self.log_panel.log
+        root.addWidget(self.log_panel)
         root.addStretch(1)
+
+    def append_log(self, text):
+        if hasattr(self, "log_panel"):
+            self.log_panel.append_log(text)
 
     def refresh_report(self):
         self.report_text.setPlainText(i18n.tr(software_update_report_text()))
@@ -3778,9 +5745,11 @@ class HelpPage(QWidget):
         try:
             path = write_software_update_report()
         except Exception as exc:
+            self.append_log(f"生成软件更新报告失败：{human_error(exc)}")
             QMessageBox.warning(self, "生成失败", f"无法生成软件更新报告：{human_error(exc)}")
             return
         self.report_path.setText(f"已保存：{path}")
+        self.append_log(f"软件更新报告已生成：{path}")
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
 
@@ -3795,85 +5764,162 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
         self.setWindowIcon(QIcon(resource_path("icon.png")))
-        self.resize(1280, 880)
-        self.setMinimumSize(1100, 760)
+        self.resize(1400, 900)
+        self.setMinimumSize(1240, 780)
         self.workers = []
         self.current_busy = ""
-        central = QWidget()
+        central = HudBackgroundWidget()
+        self.central = central
         self.setCentralWidget(central)
+        # ===== 新布局：左侧细导航栏 + 右列（顶部状态条 + 页面）=====
         root = QHBoxLayout(central)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
+        root.setContentsMargins(14, 12, 14, 10)
+        root.setSpacing(12)
 
-        sidebar = QFrame()
-        self.sidebar = sidebar
-        sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(218)
-        side = QVBoxLayout(sidebar)
-        side.setContentsMargins(18, 24, 18, 20)
-        side.setSpacing(8)
-        brand = QHBoxLayout()
+        rail = Card()
+        self.rail = rail
+        rail.setObjectName("navBar")
+        rail.setFixedWidth(188)
+        self.sidebar = rail
+        rail_col = QVBoxLayout(rail)
+        self.rail_col = rail_col
+        rail_col.setContentsMargins(12, 16, 12, 14)
+        rail_col.setSpacing(8)
         logo = QLabel()
-        logo.setPixmap(QPixmap(resource_path("icon.png")).scaled(42, 42, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        names = QVBoxLayout()
+        self.brand_logo = logo
+        logo.setPixmap(QPixmap(resource_path("icon.png")).scaled(40, 40, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        logo.setFixedSize(48, 48)
+        logo.setAlignment(Qt.AlignCenter)
+        logo.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        rail_col.addWidget(logo, 0, Qt.AlignHCenter)
         name = QLabel("VODKA")
+        self.brand_name = name
         name.setObjectName("brandName")
         sub = QLabel("一键部署助手")
+        self.brand_sub = sub
         sub.setObjectName("brandSub")
-        names.addWidget(name)
-        names.addWidget(sub)
-        brand.addWidget(logo)
-        brand.addLayout(names)
-        brand.addStretch(1)
-        side.addLayout(brand)
-        side.addSpacing(26)
-        nav_caption = QLabel("功能导航")
+        rail_col.addWidget(name)
+        rail_col.addWidget(sub)
+        nav_caption = QLabel("功能导航 // NAV")
+        self.nav_caption = nav_caption
         nav_caption.setObjectName("navCaption")
-        side.addWidget(nav_caption)
+        rail_col.addWidget(nav_caption)
+        # HUD 状态簇（科技细轨）：SYS/GPU/NET LED + 电路分隔
+        self.rail_hud = QWidget()
+        rail_hud_col = QVBoxLayout(self.rail_hud)
+        rail_hud_col.setContentsMargins(2, 2, 2, 2)
+        rail_hud_col.setSpacing(5)
+        self.rail_leds = {}
+        for key, caption in (("sys", "SYS"), ("gpu", "GPU"), ("net", "OFFLINE")):
+            row = QHBoxLayout(); row.setSpacing(6)
+            led = StatusLed("ok" if key != "gpu" else "off")
+            cap = QLabel(caption); cap.setObjectName("envCaption")
+            cap.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            row.addWidget(led, 0, Qt.AlignVCenter); row.addWidget(cap, 0, Qt.AlignVCenter); row.addStretch(1)
+            rail_hud_col.addLayout(row)
+            self.rail_leds[key] = led
+        rail_hud_col.addWidget(CircuitDivider())
+        self.radar = RadarWidget()
+        self.radar.state_provider = lambda: {k: led._state for k, led in self.rail_leds.items()}
+        rail_hud_col.addWidget(self.radar, 0, Qt.AlignHCenter)
+        rail_col.addWidget(self.rail_hud)
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         self.nav_buttons = []
-        self.page_keys = ["deploy", "vault", "modifier", "pagefile", "runtime", "help"]
+        self.page_keys = ["deploy", "vault", "modifier", "mod", "pagefile", "runtime", "compat", "help"]
         self.page_index = {key: index for index, key in enumerate(self.page_keys)}
-        for index, text in enumerate(("总览与部署", "VODKA 更新", "修改器部署", "虚拟内存", "运行库检查", "使用说明")):
-            button = QPushButton(text)
+        for index, text in enumerate(("总览与部署", "VODKA 更新", "修改器部署", "Mod 部署", "虚拟内存", "运行库检查", "DLSS5+MFG 兼容", "使用说明")):
+            if index in (2, 4, 7):
+                sep = QFrame()
+                sep.setObjectName("navSep")
+                sep.setFixedHeight(1)
+                rail_col.addWidget(sep)
+            button = HudNavButton(text)
             button.setObjectName("navButton")
             button.setCheckable(True)
             button.setMinimumHeight(44)
+            button.setCursor(Qt.PointingHandCursor)
             button.clicked.connect(lambda checked, i=index: self.navigate(i))
             self.nav_group.addButton(button, index)
             self.nav_buttons.append(button)
-            side.addWidget(button)
-        side.addStretch(1)
-        version = QLabel(f"作者 / 抖音：凌霜镜\nVERSION  {APP_VERSION}\n本地运行 · 配置自动保存")
+            rail_col.addWidget(button)
+        rail_col.addStretch(1)
+        author = QLabel("作者 / 抖音：凌霜镜")
+        self.author_label = author
+        author.setObjectName("authorText")
+        author.setWordWrap(True)
+        author.setAlignment(Qt.AlignCenter)
+        rail_col.addWidget(author)
+        version = QLabel(f"v{APP_VERSION}")
+        self.version_label = version
         version.setObjectName("versionText")
-        side.addWidget(version)
-        root.addWidget(sidebar)
+        version.setAlignment(Qt.AlignCenter)
+        version.setMinimumHeight(20)
+        rail_col.addWidget(version)
+        root.addWidget(rail)
 
-        content = QVBoxLayout()
-        content.setContentsMargins(26, 20, 26, 0)
-        content.setSpacing(14)
-        toolbar = QHBoxLayout()
+        right_col = QVBoxLayout()
+        right_col.setSpacing(12)
+        # 顶部状态条：状态 LED + 赞赏 + 工具 + 语言
+        header = Card()
+        self.header = header
+        header.setObjectName("topBar")
+        toolbar = QHBoxLayout(header)
+        toolbar.setContentsMargins(16, 9, 16, 9)
+        toolbar.setSpacing(10)
+        strip_caption = QLabel("STATUS //")
+        strip_caption.setObjectName("navCaption")
+        strip_caption.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        toolbar.addWidget(strip_caption, 0, Qt.AlignVCenter)
+        self.status_led = StatusLed("ok")
+        toolbar.addWidget(self.status_led, 0, Qt.AlignVCenter)
         self.top_status = QLabel("已就绪")
         self.top_status.setObjectName("topStatus")
-        toolbar.addWidget(self.top_status)
+        self.top_status.setAlignment(Qt.AlignCenter)
+        self.top_status.setFixedHeight(32)
+        self.top_status.setMinimumWidth(84)
+        toolbar.addWidget(self.top_status, 0, Qt.AlignVCenter)
         toolbar.addStretch(1)
-        for text, key in (("VODKA 更新", "vault"), ("修改器部署", "modifier"), ("虚拟内存", "pagefile"), ("运行库检查", "runtime")):
+        donate = QPushButton("赞赏作者")
+        donate.setObjectName("donateButton")
+        donate.clicked.connect(lambda: DonateDialog(self).exec())
+        toolbar.addWidget(donate, 0, Qt.AlignVCenter)
+        for text, handler in (("问题反馈", self.open_feature_request), ("检查软件更新", self.check_self_update)):
             button = QToolButton()
             button.setText(text)
             button.setObjectName("toolbarButton")
-            button.clicked.connect(lambda checked=False, i=self.page_index[key]: self.navigate(i))
-            toolbar.addWidget(button)
-        for text, handler in (("功能申请", self.open_feature_request), ("检查软件更新", self.check_self_update)):
-            button = QToolButton()
-            button.setText(text)
-            button.setObjectName("toolbarButton")
+            button.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
             button.clicked.connect(handler)
             toolbar.addWidget(button)
+        theme_label = QLabel("主题")
+        theme_label.setObjectName("mutedSmall")
+        theme_label.setAlignment(Qt.AlignCenter)
+        toolbar.addWidget(theme_label, 0, Qt.AlignVCenter)
+        self.theme_group = QButtonGroup(self)
+        self.theme_group.setExclusive(True)
+        self.theme_buttons = {}
+        saved_theme = str(settings.value("theme", "tech") or "tech")
+        if saved_theme not in ("classic", "tech"):
+            saved_theme = "tech"
+        self.current_theme = saved_theme
+        for theme_key, theme_text in (("classic", "经典"), ("tech", "科技")):
+            theme_button = QToolButton()
+            theme_button.setText(theme_text)
+            theme_button.setObjectName("themeButton")
+            theme_button.setCheckable(True)
+            theme_button.setChecked(theme_key == saved_theme)
+            theme_button.setCursor(Qt.PointingHandCursor)
+            theme_button.setToolTip("切换界面主题（经典紫蓝 / 科技石墨青），立即生效并自动保存")
+            theme_button.clicked.connect(lambda checked, key=theme_key: self._on_theme_changed(key))
+            self.theme_group.addButton(theme_button)
+            self.theme_buttons[theme_key] = theme_button
+            toolbar.addWidget(theme_button)
         language_label = QLabel("语言")
         language_label.setObjectName("mutedSmall")
-        toolbar.addWidget(language_label)
+        language_label.setAlignment(Qt.AlignCenter)
+        toolbar.addWidget(language_label, 0, Qt.AlignVCenter)
         self.language_combo = QComboBox()
+        self.language_combo.setMinimumWidth(118)
         self.language_combo.setProperty("_i18n_skip", True)
         self.language_combo.addItem("中文", "zh")
         self.language_combo.addItem("English", "en")
@@ -3882,16 +5928,26 @@ class MainWindow(QMainWindow):
             self.language_combo.setCurrentIndex(language_index)
         self.language_combo.currentIndexChanged.connect(self._on_language_changed)
         toolbar.addWidget(self.language_combo)
-        content.addLayout(toolbar)
+        right_col.addWidget(header)
+        self.ticker = DataTicker()
+        self.ticker.content_provider = lambda: (
+            f"{datetime.now().strftime('%H:%M:%S')} // VODKA DEPLOYER v{APP_VERSION} // "
+            f"WIN {self.width()}x{self.height()} // {self.top_status.text()} // OFFLINE READY")
+        right_col.addWidget(self.ticker)
 
+        content = QVBoxLayout()
+        content.setContentsMargins(2, 2, 2, 0)
+        content.setSpacing(10)
         self.stack = QStackedWidget()
         self.deploy_page = DeployPage(self)
         self.vault_page = VaultPage(self)
         self.modifier_page = ModifierPage(self)
+        self.mod_page = ModPage(self)
         self.pagefile_page = PagefilePage(self)
         self.runtime_page = RuntimePage(self)
+        self.compat_page = CompatPage(self)
         self.help_page = HelpPage()
-        for page in (self.deploy_page, self.vault_page, self.modifier_page, self.pagefile_page, self.runtime_page, self.help_page):
+        for page in (self.deploy_page, self.vault_page, self.modifier_page, self.mod_page, self.pagefile_page, self.runtime_page, self.compat_page, self.help_page):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QFrame.NoFrame)
@@ -3900,26 +5956,117 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(scroll)
         content.addWidget(self.stack, 1)
 
-        bottom = QHBoxLayout()
+        self.bottom_bar = QWidget()
+        bottom = QHBoxLayout(self.bottom_bar)
+        bottom.setContentsMargins(2, 0, 2, 0)
         self.bottom_status = QLabel("所有功能均集成在此软件中")
         self.bottom_status.setObjectName("mutedSmall")
-        bottom.addWidget(self.bottom_status)
+        self.bottom_status.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        bottom.addWidget(self.bottom_status, 0, Qt.AlignVCenter)
         bottom.addStretch(1)
-        donate = QPushButton("赞赏作者")
-        donate.setObjectName("donateButton")
-        donate.clicked.connect(lambda: DonateDialog(self).exec())
-        bottom.addWidget(donate)
-        content.addLayout(bottom)
-        root.addLayout(content, 1)
+        self.coord_label = QLabel("X:---- Y:----")
+        self.coord_label.setObjectName("coordReadout")
+        self.coord_label.setAlignment(Qt.AlignCenter)
+        self.coord_label.setFixedSize(118, 24)  # 定宽：鼠标移动改字不触发布局重排
+        bottom.addWidget(self.coord_label, 0, Qt.AlignVCenter)
+        local_note = QLabel("本地运行 · 配置自动保存")
+        local_note.setObjectName("mutedSmall")
+        local_note.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        bottom.addWidget(local_note, 0, Qt.AlignVCenter)
+        content.addWidget(self.bottom_bar)
+        right_col.addLayout(content, 1)
+        root.addLayout(right_col, 1)
+        self._last_coord = (-99, -99)
+        QApplication.instance().installEventFilter(self)
         self.navigate(0)
+        self._apply_shell_layout(self.current_theme)
+        self.deploy_page.set_layout_theme(self.current_theme)
         self.apply_language(i18n.get_language(), save=False)
         QTimer.singleShot(300, self.deploy_page.refresh_environment)
         geometry = settings.value("geometry")
         if geometry:
             self.restoreGeometry(geometry)
 
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.MouseMove and _is_tech() and hasattr(self, "coord_label"):
+            try:
+                pos = self.mapFromGlobal(event.globalPosition().toPoint())
+                if abs(pos.x() - self._last_coord[0]) >= 4 or abs(pos.y() - self._last_coord[1]) >= 4:
+                    self._last_coord = (pos.x(), pos.y())
+                    self.coord_label.setText(f"X:{pos.x():04d} Y:{pos.y():04d}")
+            except Exception:
+                pass
+        return super().eventFilter(watched, event)
+
     def _on_language_changed(self, _index):
         self.apply_language(str(self.language_combo.currentData() or "zh"))
+
+    def _on_theme_changed(self, theme):
+        theme = apply_theme(QApplication.instance(), theme)
+        self.current_theme = theme
+        QSettings(ORG_NAME, APP_NAME).setValue("theme", theme)
+        for key, button in self.theme_buttons.items():
+            button.setChecked(key == theme)
+        self._apply_shell_layout(theme)
+        self.deploy_page.set_layout_theme(theme)
+        self.apply_language(i18n.get_language(), save=False)
+        for widget in self.findChildren(QWidget):
+            if isinstance(widget, Card):
+                widget.sync_shadow()
+            widget.update()
+        self.central.update()
+
+    def _apply_shell_layout(self, theme):
+        """Two distinct shells: classic wide sidebar+top header; tech slim rail+status strip."""
+        classic = theme == "classic"
+        for w in (self.rail, self.header, self.ticker, self.stack, self.bottom_bar):
+            w.setParent(self.central)
+        old = self.central.layout()
+        if old is not None:
+            _clear_layout(old)
+            QWidget().setLayout(old)
+        if classic:
+            self.rail.setFixedWidth(232)
+            self.rail_col.setContentsMargins(12, 16, 12, 14); self.rail_col.setSpacing(8)
+            self.brand_logo.setFixedSize(48, 48)
+            for _lbl in (self.brand_name, self.brand_sub, self.nav_caption):
+                _lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            self.brand_name.show(); self.brand_sub.show(); self.nav_caption.show()
+            self.author_label.show(); self.version_label.show()
+            self.rail_hud.hide(); self.status_led.hide()
+            for b, t in zip(self.nav_buttons, ("总览与部署", "VODKA 更新", "修改器部署", "Mod 部署", "虚拟内存", "运行库检查", "DLSS5+MFG 兼容", "使用说明")):
+                b.setMinimumHeight(52); b.setText(t)
+            self.ticker.hide(); self.coord_label.hide()
+            root = QVBoxLayout(self.central)
+            root.setContentsMargins(14, 12, 14, 10); root.setSpacing(12)
+            root.addWidget(self.header); self.header.show()
+            body = QHBoxLayout(); body.setSpacing(14)
+            body.addWidget(self.rail); self.rail.show()
+            right = QVBoxLayout(); right.setSpacing(10)
+            right.addWidget(self.stack, 1); self.stack.show()
+            right.addWidget(self.bottom_bar); self.bottom_bar.show()
+            body.addLayout(right, 1)
+            root.addLayout(body, 1)
+        else:
+            self.rail.setFixedWidth(124)
+            self.rail_col.setContentsMargins(10, 12, 10, 12); self.rail_col.setSpacing(5)
+            self.brand_logo.setFixedSize(40, 40)
+            for _lbl in (self.brand_name, self.brand_sub, self.nav_caption):
+                _lbl.setAlignment(Qt.AlignCenter)
+            self.brand_name.show(); self.brand_sub.show(); self.nav_caption.show()
+            self.author_label.show(); self.version_label.show()
+            self.rail_hud.show(); self.status_led.show()
+            for b, t in zip(self.nav_buttons, ("总览与部署", "VODKA 更新", "修改器部署", "Mod 部署", "虚拟内存", "运行库检查", "DLSS5+MFG 兼容", "使用说明")):
+                b.setMinimumHeight(42); b.setText(t)
+            root = QHBoxLayout(self.central)
+            root.setContentsMargins(14, 12, 14, 10); root.setSpacing(12)
+            root.addWidget(self.rail); self.rail.show()
+            right = QVBoxLayout(); right.setSpacing(12)
+            right.addWidget(self.header); self.header.show()
+            right.addWidget(self.ticker); self.ticker.show(); self.coord_label.show()
+            right.addWidget(self.stack, 1); self.stack.show()
+            right.addWidget(self.bottom_bar); self.bottom_bar.show()
+            root.addLayout(right, 1)
 
 
     def open_feature_request(self):
@@ -3993,13 +6140,17 @@ class MainWindow(QMainWindow):
             self.language_combo.blockSignals(True)
             self.language_combo.setCurrentIndex(index)
             self.language_combo.blockSignals(False)
-        self.sidebar.setFixedWidth(248 if language == "en" else 218)
         i18n.apply_to_widget(self)
         if hasattr(self, "help_page"):
             self.help_page.refresh_report()
         if hasattr(self, "modifier_page"):
             self.modifier_page.refresh_source_label()
             i18n.apply_to_widget(self.modifier_page)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if _is_tech():
+            draw_hud_frame(QPainter(self), QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), grid=True)
 
     def dragEnterEvent(self, event):
         urls = event.mimeData().urls() if event.mimeData() else []
@@ -4025,6 +6176,12 @@ class MainWindow(QMainWindow):
             # 首次进入“运行库检查”页时按一键部署同一流程自动检索启动器目录
             if not page._auto_located and not page._busy and not page._locating:
                 QTimer.singleShot(50, lambda: page.auto_locate(silent=True))
+        if index == self.page_index.get("compat") and hasattr(self, "compat_page"):
+            # 进入兼容页时同步运行库页目录并刷新 GPU/安装状态
+            runtime_root = self.runtime_page.root_row.text().strip()
+            if runtime_root and not self.compat_page.root_row.text().strip():
+                self.compat_page.root_row.setText(runtime_root)
+            self.compat_page.refresh_compat_status()
 
     def open_runtime_check(self, path=None):
         if path:
@@ -4036,6 +6193,9 @@ class MainWindow(QMainWindow):
 
     def set_busy(self, text):
         self.current_busy = text
+        if hasattr(self, "status_led"):
+            self.status_led.set_state("busy")
+            self.rail_leds["sys"].set_state("busy")
         self.top_status.setText(text)
         self.bottom_status.setText(text)
 
@@ -4060,6 +6220,8 @@ class MainWindow(QMainWindow):
 
     def finish_task(self, worker, result, on_done, on_error):
         self.cleanup_worker(worker)
+        self.status_led.set_state("ok")
+        self.rail_leds["sys"].set_state("ok")
         self.top_status.setText("已完成")
         self.bottom_status.setText("操作已完成")
         if on_done:
@@ -4071,6 +6233,8 @@ class MainWindow(QMainWindow):
     def fail_task(self, worker, message, on_error):
         if worker:
             self.cleanup_worker(worker)
+        self.status_led.set_state("error")
+        self.rail_leds["sys"].set_state("error")
         self.top_status.setText("需要处理")
         self.bottom_status.setText(message)
         if on_error:
@@ -4092,98 +6256,312 @@ class MainWindow(QMainWindow):
         event.accept()
 
 
-STYLE = """
-* { font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; font-size: 13px; color: #20293b; }
-QMainWindow, QWidget { background: #f4f6fa; }
-QFrame#sidebar { background: #121a2b; }
+STYLE_TECH = """
+* { font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; font-size: 13px; font-weight: 500; color: #33465a; }
+QMainWindow, QWidget { background: #e2e7ee; }
 QLabel { background: transparent; }
-QLabel#brandName { color: #ffffff; font-family: "Segoe UI", sans-serif; font-size: 20px; font-weight: 800; letter-spacing: 2px; }
-QLabel#brandSub { color: #9ca9bf; font-size: 12px; }
-QLabel#navCaption { color: #6f7e98; font-size: 11px; padding-left: 10px; }
-QPushButton#navButton { background: transparent; color: #aebbd0; border: 0; border-radius: 9px; text-align: left; padding-left: 16px; font-weight: 600; }
-QPushButton#navButton:hover { background: #1b2740; color: #ffffff; }
-QPushButton#navButton:checked { background: #6c5ce7; color: #ffffff; }
-QLabel#versionText { color: #63728b; font-family: "Consolas", monospace; font-size: 10px; line-height: 1.6; padding: 10px; }
-QLabel#pageTitle { font-size: 25px; font-weight: 750; color: #152037; }
-QLabel#muted { color: #6d788c; font-size: 12px; }
-QLabel#mutedSmall { color: #7d889b; font-size: 11px; }
-QLabel#topStatus { color: #66748a; font-size: 12px; }
-QToolButton#toolbarButton { background: #ffffff; border: 1px solid #e1e6ef; border-radius: 8px; padding: 7px 12px; color: #4f5c72; }
-QToolButton#toolbarButton:hover { border-color: #8f7cf0; color: #604ad7; }
-QFrame[card="true"] { background: #ffffff; border: 1px solid #e4e9f1; border-radius: 13px; }
-QFrame#hero { background: #6757db; border: 0; border-radius: 14px; }
-QLabel#heroTitle { color: #ffffff; font-size: 24px; font-weight: 750; }
-QLabel#heroSubtitle { color: #ded9ff; font-size: 12px; }
-QPushButton#heroButton { background: #ffffff; color: #5945cf; border: 0; border-radius: 10px; font-size: 14px; font-weight: 750; padding: 10px 18px; }
-QPushButton#heroButton:hover { background: #f0edff; }
-QPushButton#heroTutorialButton { background: #7d6fe4; color: #ffffff; border: 1px solid #a79cf0; border-radius: 10px; font-size: 14px; font-weight: 700; padding: 10px 16px; }
-QPushButton#heroTutorialButton:hover { background: #8c7fea; border-color: #c3bbf7; }
-QPushButton[stepRun="true"] { background: #f3f1ff; color: #5a48d6; border: 1px solid #d9d2fb; border-radius: 9px; padding: 1px 7px; font-size: 10px; font-weight: 700; min-height: 0; }
-QPushButton[stepRun="true"]:hover { background: #e8e3ff; border-color: #a99af5; }
-QPushButton[stepRun="true"]:disabled { background: #f5f6fa; color: #a8b0c0; border-color: #e3e7ef; }
-QPushButton#douyinButton { background: #fff0f6; color: #d6336c; border: 1px solid #ffc2d6; border-radius: 10px; padding: 8px 14px; font-weight: 700; }
-QPushButton#douyinButton:hover { background: #ffe3ee; border-color: #ff9fbe; }
-QLabel#stepNumber { color: #8a72ee; font-family: "Segoe UI", sans-serif; font-size: 19px; font-weight: 800; }
-QLabel#stepTitle { font-size: 14px; font-weight: 700; }
-QLabel#stepWaiting { color: #98a2b3; font-size: 11px; }
-QLabel#stepRunning { color: #6c5ce7; font-size: 11px; font-weight: 700; }
-QLabel#stepOk { color: #16856b; font-size: 11px; font-weight: 700; }
-QLabel#stepWarning { color: #c78020; font-size: 11px; font-weight: 700; }
-QLabel#stepError { color: #d14343; font-size: 11px; font-weight: 700; }
-QLabel#sectionTitle { font-size: 15px; font-weight: 700; color: #243047; }
-QLabel#fieldLabel { color: #536177; font-weight: 600; }
-QLabel#envText { color: #4d5b71; font-size: 12px; padding: 3px 0; }
-QLineEdit, QComboBox, QSpinBox { background: #f8f9fc; border: 1px solid #dfe5ee; border-radius: 8px; padding: 8px 10px; min-height: 20px; selection-background-color: #7b68e8; }
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: #8c79ee; background: #ffffff; }
-QComboBox { padding-right: 30px; }
-QComboBox::drop-down { border: 0; width: 28px; }
+QFrame#topBar { background: #eef1f5; border: 1px solid #ccd6e1; border-radius: 4px; }
+QFrame#navBar { background: #e7ecf1; border: 1px solid #ccd6e1; border-radius: 4px; }
+QFrame#navSep { background: #ccd6e1; border: 0; margin: 6px 4px; max-height: 1px; }
+QFrame#utilityBar { background: #eef1f5; border: 1px solid #ccd6e1; border-left: 3px solid #0e7c96; border-radius: 4px; }
+QLabel#brandName { color: #1e3042; font-family: "Segoe UI", sans-serif; font-size: 17px; font-weight: 800; letter-spacing: 2px; }
+QLabel#brandSub { color: #0e7c96; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
+QLabel#authorText { color: #07566b; background: rgba(14,124,150,0.14); border: 1px solid #7fb3c4; border-left: 3px solid #0a7d64; border-radius: 3px; padding: 7px 6px; font-size: 12px; font-weight: 800; }
+QLabel#navCaption { color: #8a9cae; font-family: "Consolas", "Microsoft YaHei UI", "Noto Sans SC", monospace; font-size: 10px; font-weight: 700; letter-spacing: 1px; padding: 2px 2px; }
+QPushButton#navButton { background: transparent; color: #4d6378; border: 1px solid transparent; border-left: 3px solid transparent; border-radius: 3px; padding: 10px 12px; font-size: 13px; font-weight: 700; text-align: left; }
+QPushButton#navButton:hover { background: rgba(14,124,150,0.07); color: #1e3042; }
+QPushButton#navButton:pressed { background: rgba(14,124,150,0.12); }
+QPushButton#navButton:checked { background: rgba(14,124,150,0.14); color: #0a637a; border-color: #b9d2de; border-left: 3px solid #0e7c96; }
+QPushButton#navButton:focus { border-color: #0e7c96; }
+QLabel#versionText { color: #0a7d64; font-family: "Consolas", "Microsoft YaHei UI", "Noto Sans SC", monospace; font-size: 12px; font-weight: 700; letter-spacing: 1px; }
+QLabel#titleDot { color: #0e7c96; font-family: "Consolas", "Microsoft YaHei UI", "Noto Sans SC", monospace; font-size: 18px; font-weight: 800; }
+QLabel#pageTitle { font-size: 26px; font-weight: 800; color: #1e3042; letter-spacing: 1px; }
+QLabel#muted { color: #64788c; font-size: 12px; font-weight: 500; }
+QLabel#mutedSmall { color: #64788c; font-size: 11px; font-weight: 500; }
+QLabel#topStatus { color: #0a7d64; background: rgba(10,125,100,0.09); border: 1px solid #a8d2c2; border-radius: 3px; padding: 0px 14px; font-size: 12px; font-weight: 700; }
+QLabel#diskInfo { color: #0a637a; font-family: "Consolas", "Microsoft YaHei UI", "Noto Sans SC", monospace; font-size: 11px; font-weight: 600; }
+QLabel#diskInfo[low="true"] { color: #8f6200; }
+QToolButton#toolbarButton { background: #e9eef3; border: 1px solid #b3c2d2; border-radius: 3px; padding: 8px 16px; color: #42586e; font-size: 12px; font-weight: 700; }
+QToolButton#toolbarButton:hover { border-color: #0e7c96; color: #0a637a; background: #e2ebf0; }
+QToolButton#toolbarButton:pressed { background: #d5e2ea; }
+QToolButton#toolbarButton:focus { border-color: #0e7c96; }
+QFrame[card="true"] { background: #eef1f5; border: 1px solid #ccd6e1; border-radius: 4px; }
+QFrame#hero { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #d2e6ec, stop:0.55 #e2e9f0, stop:1 #d9e4ec); border: 1px solid #9fc6d2; border-radius: 4px; }
+QLabel#heroTitle { color: #1e3042; font-size: 26px; font-weight: 800; letter-spacing: 1px; }
+QLabel#heroSubtitle { color: #46657a; font-size: 12px; font-weight: 500; }
+QLabel#heroChip { color: #0a637a; background: rgba(14,124,150,0.08); border: 1px solid #9fc6d2; border-radius: 3px; padding: 4px 12px; font-family: "Consolas", "Microsoft YaHei UI", "Noto Sans SC", monospace; font-size: 10px; font-weight: 700; letter-spacing: 2px; }
+QPushButton#heroButton { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0e7c96, stop:1 #0a7d64); color: #eef7f8; border: 1px solid #0a637a; border-radius: 3px; font-size: 15px; font-weight: 800; padding: 0px 24px; text-align: center; }
+QPushButton#heroButton:hover { background: #0a7d8f; }
+QPushButton#heroButton:pressed { background: #08586c; }
+QPushButton#heroButton:focus { border-color: #0e7c96; }
+QPushButton#heroButton:disabled { background: #d8e1ea; color: #8a9cae; border-color: #b3c2d2; }
+QPushButton#heroTutorialButton { background: rgba(255,255,255,0.25); color: #3d5064; border: 1px solid #a8bccd; border-radius: 3px; font-size: 14px; font-weight: 700; padding: 13px 20px; }
+QPushButton#heroTutorialButton:hover { border-color: #0e7c96; color: #0a637a; }
+QPushButton#heroTutorialButton:pressed { background: #d5e2ea; }
+QPushButton[stepRun="true"] { background: transparent; color: #0a637a; border: 1px solid #b3c2d2; border-radius: 3px; padding: 4px 12px; font-size: 11px; font-weight: 700; min-height: 0; }
+QPushButton[stepRun="true"]:hover { border-color: #0e7c96; color: #0a637a; background: rgba(14,124,150,0.08); }
+QPushButton[stepRun="true"]:pressed { background: rgba(14,124,150,0.15); }
+QPushButton[stepRun="true"]:disabled { color: #8a9cae; border-color: #ccd6e1; background: transparent; }
+QPushButton[utility="true"] { background: #e9eef3; color: #42586e; border: 1px solid #b3c2d2; border-radius: 3px; padding: 8px 14px; font-size: 12px; font-weight: 700; }
+QPushButton[utility="true"]:hover { border-color: #0e7c96; color: #0a637a; background: #e2ebf0; }
+QPushButton[utility="true"]:pressed { background: #d5e2ea; }
+QPushButton#douyinButton { background: rgba(201,42,75,0.08); color: #c92a4b; border: 1px solid #e5aebc; border-radius: 3px; padding: 10px 18px; font-weight: 700; }
+QPushButton#douyinButton:hover { border-color: #c92a4b; background: rgba(201,42,75,0.13); }
+QLabel#stepNumber { color: #0a637a; background: rgba(14,124,150,0.08); border: 1px solid #9fc6d2; border-radius: 3px; font-family: "Consolas", "Microsoft YaHei UI", "Noto Sans SC", monospace; font-size: 16px; font-weight: 800; }
+QLabel#stepTitle { font-size: 15px; font-weight: 800; color: #1e3042; }
+QLabel#stepDots { color: #0e7c96; font-size: 9px; letter-spacing: 3px; }
+QLabel#stepWaiting, QLabel#stepRunning, QLabel#stepOk, QLabel#stepWarning, QLabel#stepError { border: 1px solid #b3c2d2; border-radius: 3px; padding: 4px 12px; font-size: 11px; font-weight: 700; }
+QLabel#stepWaiting { background: #e9eef3; color: #64788c; }
+QLabel#stepRunning { background: rgba(217,164,32,0.13); color: #8f6200; border-color: #ddc07a; }
+QLabel#stepOk { background: rgba(10,125,100,0.09); color: #0a7d64; border-color: #a8d2c2; }
+QLabel#stepWarning { background: rgba(217,164,32,0.13); color: #8f6200; border-color: #ddc07a; }
+QLabel#stepError { background: rgba(201,42,75,0.08); color: #c92a4b; border-color: #e5aebc; }
+QLabel#sectionTitle { font-size: 15px; font-weight: 800; color: #1e3042; letter-spacing: 1px; }
+QLabel#fieldLabel, QLabel#fieldCaption { color: #42586e; font-size: 13px; font-weight: 700; }
+QLabel#envCaption { color: #0a637a; font-family: "Consolas", "Microsoft YaHei UI", "Noto Sans SC", monospace; font-size: 10px; font-weight: 700; letter-spacing: 1px; }
+QLabel#envText { color: #33465a; font-size: 12px; font-weight: 600; }
+QLineEdit, QComboBox, QSpinBox { background: #f0f3f7; border: 1px solid #b3c2d2; border-radius: 3px; padding: 10px 14px; min-height: 20px; selection-background-color: #9fc6d2; selection-color: #1e3042; color: #1e3042; placeholder-text-color: #8a9cae; }
+QLineEdit:hover, QComboBox:hover, QSpinBox:hover { border-color: #9fc6d2; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border: 2px solid #0e7c96; background: #eef4f6; padding: 9px 13px; }
+QLineEdit:read-only { background: #e7ecf1; color: #64788c; }
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled { background: #d8e1ea; color: #8a9cae; border-color: #ccd6e1; }
+QComboBox { padding-right: 36px; font-weight: 600; }
+QComboBox:focus { padding-right: 35px; }
+QComboBox::drop-down { border: 0; width: 32px; }
 QComboBox::down-arrow { image: url("__CHEVRON__"); width: 14px; height: 9px; }
-QSpinBox { padding-right: 28px; font-family: "Microsoft YaHei UI", sans-serif; font-size: 16px; font-weight: 400; }
-QSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right; width: 26px; border: 0; border-top-right-radius: 8px; background: transparent; }
-QSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; width: 26px; border: 0; border-bottom-right-radius: 8px; background: transparent; }
-QSpinBox::up-button:hover, QSpinBox::down-button:hover { background: #eef0f6; }
+QComboBox QAbstractItemView { background: #eef1f5; border: 1px solid #b3c2d2; border-radius: 3px; padding: 6px; selection-background-color: rgba(14,124,150,0.15); selection-color: #0a637a; outline: 0; }
+QSpinBox { padding-right: 32px; font-size: 15px; font-weight: 700; }
+QSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right; width: 28px; border: 0; background: transparent; }
+QSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; width: 28px; border: 0; background: transparent; }
 QSpinBox::up-arrow { image: url("__CHEVRON_UP__"); width: 12px; height: 8px; }
 QSpinBox::down-arrow { image: url("__CHEVRON__"); width: 12px; height: 8px; }
-QPushButton { background: #6c5ce7; color: #ffffff; border: 0; border-radius: 8px; padding: 9px 16px; font-weight: 650; }
-QPushButton:hover { background: #5d4bd7; }
-QPushButton:disabled { background: #b8b2d7; color: #eeecf7; }
-QPushButton[secondary="true"] { background: #eef0f6; color: #4a586e; border: 1px solid #e0e5ee; }
-QPushButton[secondary="true"]:hover { background: #e4e7f0; color: #5d4bd7; }
-QPushButton[textButton="true"] { background: transparent; color: #6956db; padding: 5px 0; text-align: left; }
-QPushButton[textButton="true"]:hover { color: #4935bd; }
-QPushButton[presetButton="true"] { background: #f8f9fc; color: #3f4b63; border: 1px solid #dfe5ee; padding: 8px 10px; font-weight: 650; }
-QPushButton[presetButton="true"]:hover { border-color: #b9aef5; background: #f4f2ff; color: #5a48d6; }
-QPushButton[presetButton="true"]:checked { border-color: #6757db; background: #efedff; color: #5546c9; }
-QPushButton[modifierChoice="true"] { background: #ffffff; color: #2a3550; border: 1px solid #e1e6ef; border-radius: 11px; padding: 8px 14px; text-align: left; font-weight: 650; }
-QPushButton[modifierChoice="true"]:hover { border-color: #b9aef5; background: #faf9ff; color: #2a3550; }
-QPushButton[modifierChoice="true"]:checked { background: #f1eeff; border: 1px solid #6c5ce7; color: #4b3bc4; }
-QLabel#tagPill { background: #eef0f6; color: #4a586e; border-radius: 8px; padding: 5px 10px; font-size: 11px; font-weight: 650; }
-QLabel#tagPillAccent { background: #fff3dc; color: #9a6412; border-radius: 8px; padding: 5px 10px; font-size: 11px; font-weight: 700; }
-QPushButton#donateButton { background: #fff0f4; color: #d94976; border: 1px solid #ffd7e2; padding: 7px 16px; }
-QPushButton#donateButton:hover { background: #ffe5ed; }
-QProgressBar { background: #e3e7ef; border: 0; border-radius: 4px; height: 8px; }
-QProgressBar::chunk { background: #6c5ce7; border-radius: 4px; }
-QPlainTextEdit { background: #f8f9fc; border: 1px solid #e1e6ee; border-radius: 8px; padding: 8px; font-family: "Microsoft YaHei UI", sans-serif; font-size: 11px; color: #445168; }
-QFrame#dropZone { background: #f7f5ff; border: 2px dashed #b7a9f1; border-radius: 14px; }
-QFrame#dropZone[dragActive="true"] { background: #ece7ff; border-color: #6c5ce7; }
-QLabel#dropTitle { font-size: 20px; font-weight: 750; color: #4d3eb7; }
-QLabel#filePill { background: #ebe7fb; color: #5b4bae; border-radius: 8px; padding: 6px 10px; font-size: 11px; }
-QLabel#summaryBanner { background: #fff5e8; color: #9b6319; border: 1px solid #f5dfbd; border-radius: 9px; padding: 12px; font-weight: 650; }
-QLabel#summaryBanner[ok="true"] { background: #eaf8f3; color: #14775f; border-color: #c8e9dd; }
-QTreeWidget { background: #ffffff; border: 1px solid #e1e6ef; border-radius: 10px; alternate-background-color: #f8f9fc; padding: 5px; }
-QTreeWidget::item { padding: 6px; border-bottom: 1px solid #f0f2f6; }
-QHeaderView::section { background: #f0f2f7; color: #536177; border: 0; padding: 8px; font-weight: 700; }
-QFrame#separator { color: #e4e8ef; max-height: 1px; }
-QPushButton#imageButton { background: #f7f8fb; border: 1px solid #e1e6ee; border-radius: 8px; padding: 4px; }
-QLabel#donateTitle { font-size: 28px; font-weight: 800; color: #5b45cc; }
-QLabel#helpText { font-size: 13px; color: #46546a; line-height: 1.6; }
-QScrollArea { background: transparent; }
-QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
-QScrollBar::handle:vertical { background: #cbd2de; border-radius: 4px; min-height: 30px; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-QCheckBox { color: #526076; spacing: 8px; background: transparent; }
-QToolTip { background: #172136; color: #ffffff; border: 0; padding: 6px; }
+QPushButton { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0e7c96, stop:1 #0a7d64); color: #eef7f8; border: 1px solid #0a637a; border-radius: 3px; padding: 11px 22px; font-weight: 700; }
+QPushButton:hover { background: #0a7d8f; }
+QPushButton:pressed { background: #08586c; }
+QPushButton:focus { border-color: #0a637a; }
+QPushButton:disabled { background: #d8e1ea; color: #8a9cae; border-color: #b3c2d2; }
+QPushButton[secondary="true"] { background: #e9eef3; color: #42586e; border: 1px solid #b3c2d2; }
+QPushButton[secondary="true"]:hover { border-color: #0e7c96; color: #0a637a; background: #e2ebf0; }
+QPushButton[secondary="true"]:pressed { background: #d5e2ea; }
+QPushButton[textButton="true"] { background: transparent; border: 0; color: #0a637a; padding: 6px 4px; text-align: left; font-weight: 700; }
+QPushButton[textButton="true"]:hover { color: #0e7c96; text-decoration: underline; }
+QPushButton[textButton="true"]:pressed { color: #0a637a; }
+QPushButton[presetButton="true"] { background: #e9eef3; color: #64788c; border: 1px solid #b3c2d2; border-radius: 3px; padding: 10px 14px; font-weight: 700; }
+QPushButton[presetButton="true"]:hover { border-color: #0e7c96; color: #1e3042; }
+QPushButton[presetButton="true"]:checked { background: rgba(14,124,150,0.15); color: #0a637a; border-color: #0e7c96; }
+QPushButton[modifierChoice="true"] { background: #e9eef3; color: #33465a; border: 1px solid #b3c2d2; border-radius: 3px; padding: 11px 18px; text-align: left; font-weight: 700; }
+QPushButton[modifierChoice="true"]:hover { border-color: #0e7c96; background: #e2ebf0; }
+QPushButton[modifierChoice="true"]:checked { background: rgba(14,124,150,0.15); color: #0a637a; border-color: #0e7c96; }
+QLabel#tagPill { background: #e9eef3; color: #64788c; border: 1px solid #b3c2d2; border-radius: 3px; padding: 5px 12px; font-size: 11px; font-weight: 700; }
+QLabel#tagPillAccent { background: rgba(10,125,100,0.09); color: #0a7d64; border: 1px solid #a8d2c2; border-radius: 3px; padding: 5px 12px; font-size: 11px; font-weight: 700; }
+QPushButton#donateButton { background: rgba(217,164,32,0.14); color: #8f6200; border: 1px solid #ddc07a; border-radius: 3px; padding: 10px 22px; font-size: 13px; font-weight: 800; }
+QPushButton#donateButton:hover { background: #d9a420; border-color: #d9a420; }
+QPushButton#donateButton:pressed { background: #b8891a; }
+QProgressBar { background: #d3dce6; border: 0; border-radius: 3px; height: 8px; text-align: center; color: transparent; }
+QProgressBar::chunk { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0e7c96, stop:1 #0a7d64); border-radius: 3px; }
+QPlainTextEdit, QTextEdit { background: #dbe3ec; border-left: 3px solid #0e7c96; color: #24586b; border: 1px solid #c3cfdc; border-radius: 3px; padding: 12px 14px; font-family: "Consolas", "Microsoft YaHei UI", "Noto Sans SC", monospace; font-size: 11px; selection-background-color: #9fc6d2; selection-color: #1e3042; placeholder-text-color: #7d93a8; }
+QPlainTextEdit:focus, QTextEdit:focus { border: 2px solid #0e7c96; padding: 11px 13px; }
+QFrame#dropZone { background: #e6edf2; border: 1px dashed #9fc6d2; border-radius: 4px; }
+QFrame#dropZone[dragActive="true"] { background: rgba(14,124,150,0.08); border: 2px dashed #0e7c96; }
+QLabel#dropTitle { font-size: 20px; font-weight: 800; color: #1e3042; letter-spacing: 1px; }
+QLabel#filePill { background: rgba(14,124,150,0.08); color: #0a637a; border: 1px solid #9fc6d2; border-radius: 3px; padding: 6px 14px; font-size: 11px; font-weight: 600; }
+QLabel#summaryBanner { background: rgba(217,164,32,0.13); color: #8f6200; border: 1px solid #ddc07a; border-radius: 3px; padding: 12px 16px; font-weight: 700; }
+QLabel#summaryBanner[ok="true"] { background: rgba(10,125,100,0.09); color: #0a7d64; border-color: #a8d2c2; }
+QTableWidget, QListWidget, QTreeWidget { background: #eef1f5; border: 1px solid #ccd6e1; border-radius: 4px; alternate-background-color: #e7ecf1; padding: 6px; outline: 0; }
+QTreeWidget::item, QListWidget::item { padding: 8px; border-bottom: 1px solid #dbe3ec; border-radius: 6px; }
+QTreeWidget::item:hover, QListWidget::item:hover { background: rgba(14,124,150,0.08); }
+QTreeWidget::item:selected, QListWidget::item:selected { background: rgba(14,124,150,0.15); color: #0a637a; }
+QHeaderView::section { background: #e7ecf1; color: #0a637a; border: 0; border-bottom: 1px solid #ccd6e1; padding: 10px; font-size: 12px; font-weight: 700; letter-spacing: 1px; }
+QFrame#separator { background: #ccd6e1; border: 0; max-height: 1px; }
+QPushButton#imageButton { background: #e9eef3; border: 1px solid #b3c2d2; border-radius: 4px; padding: 6px; }
+QPushButton#imageButton:hover { border-color: #0e7c96; }
+QLabel#donateTitle { font-size: 26px; font-weight: 800; color: #1e3042; letter-spacing: 1px; }
+QLabel#helpText { font-size: 13px; color: #64788c; line-height: 1.7; }
+QScrollArea { background: transparent; border: 0; }
+QScrollBar:vertical { background: transparent; width: 8px; margin: 4px 2px; }
+QScrollBar::handle:vertical { background: #b3c2d2; border-radius: 3px; min-height: 48px; }
+QScrollBar::handle:vertical:hover { background: #0e7c96; }
+QScrollBar:horizontal { background: transparent; height: 8px; margin: 2px 4px; }
+QScrollBar::handle:horizontal { background: #b3c2d2; border-radius: 3px; min-width: 48px; }
+QScrollBar::handle:horizontal:hover { background: #0e7c96; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+QCheckBox, QRadioButton { color: #42586e; spacing: 10px; background: transparent; font-weight: 600; }
+QCheckBox::indicator { width: 18px; height: 18px; border-radius: 5px; border: 1px solid #b3c2d2; background: #f0f3f7; }
+QCheckBox::indicator:hover { border-color: #0e7c96; }
+QCheckBox::indicator:checked { background: #0e7c96; border-color: #0e7c96; }
+QRadioButton::indicator { width: 18px; height: 18px; border-radius: 9px; border: 1px solid #b3c2d2; background: #f0f3f7; }
+QRadioButton::indicator:hover { border-color: #0e7c96; }
+QRadioButton::indicator:checked { background: #0e7c96; border: 5px solid rgba(14,124,150,0.15); }
+QDialog, QMessageBox { background: #e2e7ee; }
+QTabWidget::pane { border: 1px solid #ccd6e1; border-radius: 4px; background: #eef1f5; top: -1px; }
+QTabBar::tab { background: #e9eef3; color: #64788c; border: 1px solid #b3c2d2; border-radius: 3px; padding: 9px 18px; margin-right: 8px; font-weight: 700; }
+QTabBar::tab:hover { color: #0a637a; border-color: #0e7c96; }
+QTabBar::tab:selected { background: rgba(14,124,150,0.15); color: #0a637a; border-color: #0e7c96; }
+QToolTip { background: #1e3042; color: #eef1f5; border: 0; border-radius: 8px; padding: 8px 12px; font-size: 12px; font-weight: 600; }
+QToolButton#themeButton { background: #e9eef3; border: 1px solid #b3c2d2; border-radius: 3px; padding: 8px 14px; color: #64788c; font-size: 12px; font-weight: 700; }
+QToolButton#themeButton:hover { border-color: #0e7c96; color: #0a637a; }
+QToolButton#themeButton:pressed { background: #d5e2ea; }
+QToolButton#themeButton:checked { background: #0e7c96; color: #eef7f8; border-color: #0e7c96; }
+QFrame#telemetryPanel { background: rgba(14,124,150,0.05); border: 1px solid #b9d2de; border-radius: 4px; }
+QLabel#teleValue { color: #0a637a; font-family: "Consolas", "Microsoft YaHei UI", monospace; font-size: 12px; font-weight: 800; min-width: 44px; }
+QPushButton#navButton { padding: 0px 8px 0px 28px; }
+QLabel#stepNumber { border-radius: 3px; }
+QLabel#coordReadout { color: #0a637a; font-family: "Consolas", "Microsoft YaHei UI", monospace; font-size: 11px; font-weight: 700; letter-spacing: 1px; padding: 0px 10px; border: 1px solid #b9d2de; border-radius: 3px; background: rgba(14,124,150,0.06); }
 """
+
+STYLE_CLASSIC = """
+* { font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; font-size: 13px; font-weight: 500; color: #2b3852; }
+QMainWindow, QWidget { background: #e9edf5; }
+QLabel { background: transparent; }
+QFrame#topBar { background: #ffffff; border: 1px solid #dde4f0; border-radius: 18px; }
+QFrame#navBar { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #16223c, stop:1 #0d1526); border: 1px solid #dde4f0; border-radius: 18px; }
+QFrame#navSep { background: #dde4f0; border: 0; margin: 6px 4px; max-height: 1px; }
+QFrame#utilityBar { background: #ffffff; border: 1px solid #dde4f0; border-left: 3px solid #6c5ce7; border-radius: 18px; }
+QLabel#brandName { color: #ffffff; font-family: "Segoe UI", sans-serif; font-size: 22px; font-weight: 800; letter-spacing: 4px; }
+QLabel#brandSub { color: #b9adf5; font-size: 11px; font-weight: 600; letter-spacing: 3px; }
+QLabel#authorText { color: #ffffff; background: rgba(255,255,255,0.09); border: 1px solid rgba(255,255,255,0.20); border-radius: 12px; padding: 8px 10px; font-size: 12px; font-weight: 700; }
+QLabel#navCaption { color: #93a3bd; font-family: "Microsoft YaHei UI", "Noto Sans SC", sans-serif; font-size: 10px; font-weight: 700; letter-spacing: 2px; padding: 6px 4px 2px 4px; }
+QPushButton#navButton { background: transparent; color: #c3cfe2; border: 1px solid transparent; border-left: 3px solid transparent; border-radius: 12px; padding: 10px 12px; font-size: 13px; font-weight: 700; text-align: left; }
+QPushButton#navButton:hover { background: rgba(255,255,255,0.08); color: #ffffff; }
+QPushButton#navButton:pressed { background: rgba(255,255,255,0.13); }
+QPushButton#navButton:checked { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #7a68f0, stop:1 #5a48d6); color: #ffffff; border-color: transparent; border-left: 3px solid #ffffff; }
+QPushButton#navButton:focus { border-color: #6c5ce7; }
+QLabel#versionText { color: #b9adf5; font-family: "Microsoft YaHei UI", "Noto Sans SC", sans-serif; font-size: 12px; font-weight: 700; letter-spacing: 1px; }
+QLabel#titleDot { color: #6c5ce7; font-family: "Microsoft YaHei UI", "Noto Sans SC", sans-serif; font-size: 18px; font-weight: 800; }
+QLabel#pageTitle { font-size: 26px; font-weight: 800; color: #1b2942; letter-spacing: 1px; }
+QLabel#muted { color: #6b778c; font-size: 12px; font-weight: 500; }
+QLabel#mutedSmall { color: #6b778c; font-size: 11px; font-weight: 500; }
+QLabel#topStatus { color: #0a8a66; background: rgba(12,166,120,0.09); border: 1px solid #a8dcc8; border-radius: 999px; padding: 6px 14px; font-size: 12px; font-weight: 700; }
+QLabel#diskInfo { color: #5945cf; font-family: "Microsoft YaHei UI", "Noto Sans SC", sans-serif; font-size: 11px; font-weight: 600; }
+QLabel#diskInfo[low="true"] { color: #9a6a00; }
+QToolButton#toolbarButton { background: #eef1f8; border: 1px solid #c9d4e8; border-radius: 12px; padding: 8px 16px; color: #42506a; font-size: 12px; font-weight: 700; }
+QToolButton#toolbarButton:hover { border-color: #6c5ce7; color: #5945cf; background: #e9e4fb; }
+QToolButton#toolbarButton:pressed { background: #ddd3f8; }
+QToolButton#toolbarButton:focus { border-color: #6c5ce7; }
+QFrame[card="true"] { background: #ffffff; border: 1px solid #dde4f0; border-radius: 18px; }
+QFrame#hero { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #7a68f0, stop:0.55 #5f4bd8, stop:1 #4636b8); border: 1px solid #5f4bd8; border-radius: 18px; }
+QLabel#heroTitle { color: #ffffff; font-size: 26px; font-weight: 800; letter-spacing: 1px; }
+QLabel#heroSubtitle { color: #ded9ff; font-size: 12px; font-weight: 500; }
+QLabel#heroChip { color: #ffffff; background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.38); border-radius: 999px; padding: 4px 12px; font-family: "Microsoft YaHei UI", "Noto Sans SC", sans-serif; font-size: 10px; font-weight: 700; letter-spacing: 2px; }
+QPushButton#heroButton { background: #ffffff; color: #5945cf; border: 1px solid #ffffff; border-radius: 12px; font-size: 15px; font-weight: 800; padding: 13px 24px; }
+QPushButton#heroButton:hover { background: #f1eeff; }
+QPushButton#heroButton:pressed { background: #e2dbfb; }
+QPushButton#heroButton:focus { border-color: #6c5ce7; }
+QPushButton#heroButton:disabled { background: #e3e8f2; color: #93a3bd; border-color: #c9d4e8; }
+QPushButton#heroTutorialButton { background: transparent; color: #ffffff; border: 1px solid rgba(255,255,255,0.55); border-radius: 12px; font-size: 14px; font-weight: 700; padding: 13px 20px; }
+QPushButton#heroTutorialButton:hover { border-color: #ffffff; color: #ffffff; }
+QPushButton#heroTutorialButton:pressed { background: #ddd3f8; }
+QPushButton[stepRun="true"] { background: transparent; color: #5945cf; border: 1px solid #c9d4e8; border-radius: 999px; padding: 4px 12px; font-size: 11px; font-weight: 700; min-height: 0; }
+QPushButton[stepRun="true"]:hover { border-color: #6c5ce7; color: #5945cf; background: rgba(108,92,231,0.07); }
+QPushButton[stepRun="true"]:pressed { background: rgba(108,92,231,0.14); }
+QPushButton[stepRun="true"]:disabled { color: #93a3bd; border-color: #dde4f0; background: transparent; }
+QPushButton[utility="true"] { background: #eef1f8; color: #42506a; border: 1px solid #c9d4e8; border-radius: 12px; padding: 8px 14px; font-size: 12px; font-weight: 700; }
+QPushButton[utility="true"]:hover { border-color: #6c5ce7; color: #5945cf; background: #e9e4fb; }
+QPushButton[utility="true"]:pressed { background: #ddd3f8; }
+QPushButton#douyinButton { background: rgba(230,73,128,0.09); color: #c92a4b; border: 1px solid #f0b9cd; border-radius: 12px; padding: 10px 18px; font-weight: 700; }
+QPushButton#douyinButton:hover { border-color: #c92a4b; background: rgba(230,73,128,0.15); }
+QLabel#stepNumber { color: #5945cf; background: rgba(108,92,231,0.07); border: 1px solid #c4baf5; border-radius: 12px; font-family: "Microsoft YaHei UI", "Noto Sans SC", sans-serif; font-size: 16px; font-weight: 800; }
+QLabel#stepTitle { font-size: 15px; font-weight: 800; color: #1b2942; }
+QLabel#stepDots { color: #6c5ce7; font-size: 9px; letter-spacing: 4px; }
+QLabel#stepWaiting, QLabel#stepRunning, QLabel#stepOk, QLabel#stepWarning, QLabel#stepError { border: 1px solid #c9d4e8; border-radius: 999px; padding: 4px 12px; font-size: 11px; font-weight: 700; }
+QLabel#stepWaiting { background: #eef1f8; color: #6b778c; }
+QLabel#stepRunning { background: rgba(217,164,32,0.13); color: #9a6a00; border-color: #e3cd8f; }
+QLabel#stepOk { background: rgba(12,166,120,0.09); color: #0a8a66; border-color: #a8dcc8; }
+QLabel#stepWarning { background: rgba(217,164,32,0.13); color: #9a6a00; border-color: #e3cd8f; }
+QLabel#stepError { background: rgba(230,73,128,0.09); color: #c92a4b; border-color: #f0b9cd; }
+QLabel#sectionTitle { font-size: 15px; font-weight: 800; color: #1b2942; letter-spacing: 1px; }
+QLabel#fieldLabel, QLabel#fieldCaption { color: #42506a; font-size: 13px; font-weight: 700; }
+QLabel#envCaption { color: #5945cf; font-family: "Microsoft YaHei UI", "Noto Sans SC", sans-serif; font-size: 10px; font-weight: 700; letter-spacing: 2px; }
+QLabel#envText { color: #2b3852; font-size: 12px; font-weight: 600; }
+QLineEdit, QComboBox, QSpinBox { background: #ffffff; border: 1px solid #c9d4e8; border-radius: 12px; padding: 10px 14px; min-height: 20px; selection-background-color: #c4baf5; selection-color: #1b2942; color: #1b2942; placeholder-text-color: #93a3bd; }
+QLineEdit:hover, QComboBox:hover, QSpinBox:hover { border-color: #c4baf5; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border: 2px solid #6c5ce7; background: #f7f5ff; padding: 9px 13px; }
+QLineEdit:read-only { background: #f2f5fb; color: #6b778c; }
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled { background: #e3e8f2; color: #93a3bd; border-color: #dde4f0; }
+QComboBox { padding-right: 36px; font-weight: 600; }
+QComboBox:focus { padding-right: 35px; }
+QComboBox::drop-down { border: 0; width: 32px; }
+QComboBox::down-arrow { image: url("__CHEVRON__"); width: 14px; height: 9px; }
+QComboBox QAbstractItemView { background: #ffffff; border: 1px solid #c9d4e8; border-radius: 12px; padding: 6px; selection-background-color: rgba(108,92,231,0.14); selection-color: #5945cf; outline: 0; }
+QSpinBox { padding-right: 32px; font-size: 15px; font-weight: 700; }
+QSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right; width: 28px; border: 0; background: transparent; }
+QSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; width: 28px; border: 0; background: transparent; }
+QSpinBox::up-arrow { image: url("__CHEVRON_UP__"); width: 12px; height: 8px; }
+QSpinBox::down-arrow { image: url("__CHEVRON__"); width: 12px; height: 8px; }
+QPushButton { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #7a68f0, stop:1 #5a48d6); color: #ffffff; border: 1px solid #5a48d6; border-radius: 12px; padding: 11px 22px; font-weight: 700; }
+QPushButton:hover { background: #6c5ce7; }
+QPushButton:pressed { background: #4c3cc0; }
+QPushButton:focus { border-color: #5945cf; }
+QPushButton:disabled { background: #e3e8f2; color: #93a3bd; border-color: #c9d4e8; }
+QPushButton[secondary="true"] { background: #eef1f8; color: #42506a; border: 1px solid #c9d4e8; }
+QPushButton[secondary="true"]:hover { border-color: #6c5ce7; color: #5945cf; background: #e9e4fb; }
+QPushButton[secondary="true"]:pressed { background: #ddd3f8; }
+QPushButton[textButton="true"] { background: transparent; border: 0; color: #5945cf; padding: 6px 4px; text-align: left; font-weight: 700; }
+QPushButton[textButton="true"]:hover { color: #6c5ce7; text-decoration: underline; }
+QPushButton[textButton="true"]:pressed { color: #5945cf; }
+QPushButton[presetButton="true"] { background: #eef1f8; color: #6b778c; border: 1px solid #c9d4e8; border-radius: 12px; padding: 10px 14px; font-weight: 700; }
+QPushButton[presetButton="true"]:hover { border-color: #6c5ce7; color: #1b2942; }
+QPushButton[presetButton="true"]:checked { background: rgba(108,92,231,0.14); color: #5945cf; border-color: #6c5ce7; }
+QPushButton[modifierChoice="true"] { background: #eef1f8; color: #2b3852; border: 1px solid #c9d4e8; border-radius: 12px; padding: 11px 18px; text-align: left; font-weight: 700; }
+QPushButton[modifierChoice="true"]:hover { border-color: #6c5ce7; background: #e9e4fb; }
+QPushButton[modifierChoice="true"]:checked { background: rgba(108,92,231,0.14); color: #5945cf; border-color: #6c5ce7; }
+QLabel#tagPill { background: #eef1f8; color: #6b778c; border: 1px solid #c9d4e8; border-radius: 999px; padding: 5px 12px; font-size: 11px; font-weight: 700; }
+QLabel#tagPillAccent { background: rgba(12,166,120,0.09); color: #0a8a66; border: 1px solid #a8dcc8; border-radius: 999px; padding: 5px 12px; font-size: 11px; font-weight: 700; }
+QPushButton#donateButton { background: #e64980; color: #ffffff; border: 1px solid #e64980; border-radius: 12px; padding: 10px 22px; font-size: 13px; font-weight: 800; }
+QPushButton#donateButton:hover { background: #d6336c; border-color: #d6336c; }
+QPushButton#donateButton:pressed { background: #b81f57; }
+QProgressBar { background: #e1e7f2; border: 0; border-radius: 999px; height: 8px; text-align: center; color: transparent; }
+QProgressBar::chunk { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #8a72ee, stop:1 #5a48d6); border-radius: 999px; }
+QPlainTextEdit, QTextEdit { background: #121e33; color: #c9d6ee; border: 1px solid #263453; border-radius: 12px; padding: 12px 14px; font-family: "Microsoft YaHei UI", "Noto Sans SC", sans-serif; font-size: 11px; selection-background-color: #c4baf5; selection-color: #1b2942; placeholder-text-color: #7186a5; }
+QPlainTextEdit:focus, QTextEdit:focus { border: 2px solid #6c5ce7; padding: 11px 13px; }
+QFrame#dropZone { background: #f4f1ff; border: 1px dashed #c4baf5; border-radius: 18px; }
+QFrame#dropZone[dragActive="true"] { background: rgba(108,92,231,0.07); border: 2px dashed #6c5ce7; }
+QLabel#dropTitle { font-size: 20px; font-weight: 800; color: #1b2942; letter-spacing: 1px; }
+QLabel#filePill { background: rgba(108,92,231,0.07); color: #5945cf; border: 1px solid #c4baf5; border-radius: 999px; padding: 6px 14px; font-size: 11px; font-weight: 600; }
+QLabel#summaryBanner { background: rgba(217,164,32,0.13); color: #9a6a00; border: 1px solid #e3cd8f; border-radius: 12px; padding: 12px 16px; font-weight: 700; }
+QLabel#summaryBanner[ok="true"] { background: rgba(12,166,120,0.09); color: #0a8a66; border-color: #a8dcc8; }
+QTableWidget, QListWidget, QTreeWidget { background: #ffffff; border: 1px solid #dde4f0; border-radius: 18px; alternate-background-color: #f2f5fb; padding: 6px; outline: 0; }
+QTreeWidget::item, QListWidget::item { padding: 8px; border-bottom: 1px solid #e8edf6; border-radius: 6px; }
+QTreeWidget::item:hover, QListWidget::item:hover { background: rgba(108,92,231,0.07); }
+QTreeWidget::item:selected, QListWidget::item:selected { background: rgba(108,92,231,0.14); color: #5945cf; }
+QHeaderView::section { background: #f2f5fb; color: #5945cf; border: 0; border-bottom: 1px solid #dde4f0; padding: 10px; font-size: 12px; font-weight: 700; letter-spacing: 1px; }
+QFrame#separator { background: #dde4f0; border: 0; max-height: 1px; }
+QPushButton#imageButton { background: #eef1f8; border: 1px solid #c9d4e8; border-radius: 18px; padding: 6px; }
+QPushButton#imageButton:hover { border-color: #6c5ce7; }
+QLabel#donateTitle { font-size: 26px; font-weight: 800; color: #1b2942; letter-spacing: 1px; }
+QLabel#helpText { font-size: 13px; color: #6b778c; line-height: 1.7; }
+QScrollArea { background: transparent; border: 0; }
+QScrollBar:vertical { background: transparent; width: 8px; margin: 4px 2px; }
+QScrollBar::handle:vertical { background: #c9d4e8; border-radius: 999px; min-height: 48px; }
+QScrollBar::handle:vertical:hover { background: #6c5ce7; }
+QScrollBar:horizontal { background: transparent; height: 8px; margin: 2px 4px; }
+QScrollBar::handle:horizontal { background: #c9d4e8; border-radius: 999px; min-width: 48px; }
+QScrollBar::handle:horizontal:hover { background: #6c5ce7; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+QCheckBox, QRadioButton { color: #42506a; spacing: 10px; background: transparent; font-weight: 600; }
+QCheckBox::indicator { width: 18px; height: 18px; border-radius: 5px; border: 1px solid #c9d4e8; background: #ffffff; }
+QCheckBox::indicator:hover { border-color: #6c5ce7; }
+QCheckBox::indicator:checked { background: #6c5ce7; border-color: #6c5ce7; }
+QRadioButton::indicator { width: 18px; height: 18px; border-radius: 9px; border: 1px solid #c9d4e8; background: #ffffff; }
+QRadioButton::indicator:hover { border-color: #6c5ce7; }
+QRadioButton::indicator:checked { background: #6c5ce7; border: 5px solid rgba(108,92,231,0.14); }
+QDialog, QMessageBox { background: #e9edf5; }
+QTabWidget::pane { border: 1px solid #dde4f0; border-radius: 18px; background: #ffffff; top: -1px; }
+QTabBar::tab { background: #eef1f8; color: #6b778c; border: 1px solid #c9d4e8; border-radius: 12px; padding: 9px 18px; margin-right: 8px; font-weight: 700; }
+QTabBar::tab:hover { color: #5945cf; border-color: #6c5ce7; }
+QTabBar::tab:selected { background: rgba(108,92,231,0.14); color: #5945cf; border-color: #6c5ce7; }
+QToolTip { background: #1b2942; color: #ffffff; border: 0; border-radius: 8px; padding: 8px 12px; font-size: 12px; font-weight: 600; }
+QToolButton#themeButton { background: #eef1f8; border: 1px solid #c9d4e8; border-radius: 12px; padding: 8px 14px; color: #6b778c; font-size: 12px; font-weight: 700; }
+QToolButton#themeButton:hover { border-color: #6c5ce7; color: #5945cf; }
+QToolButton#themeButton:pressed { background: #ddd3f8; }
+QToolButton#themeButton:checked { background: #6c5ce7; color: #ffffff; border-color: #6c5ce7; }
+
+"""
+
+THEMES = {"tech": STYLE_TECH, "classic": STYLE_CLASSIC}
+STYLE = STYLE_TECH
 
 
 def _file_fingerprint(path):
@@ -4249,6 +6627,22 @@ def startup_check(output_path):
     return 0
 
 
+
+def apply_theme(app, theme):
+    """实时切换主题样式表（经典/科技），无需重启；返回实际生效的主题名。"""
+    theme = theme if theme in THEMES else "tech"
+    global CURRENT_THEME
+    CURRENT_THEME = theme
+    font_family = load_app_font()
+    stylesheet = THEMES[theme].replace("Microsoft YaHei UI", font_family).replace(
+        "__CHEVRON_UP__", resource_path("chevron-up.png").replace("\\", "/")
+    ).replace(
+        "__CHEVRON__", resource_path("chevron-down.png").replace("\\", "/")
+    )
+    app.setStyleSheet(stylesheet)
+    return theme
+
+
 def build_app(argv):
     i18n.install_qt_patches()
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
@@ -4257,7 +6651,10 @@ def build_app(argv):
     app.setOrganizationName(ORG_NAME)
     app.setStyle("Fusion")
     font_family = load_app_font()
-    stylesheet = STYLE.replace("Microsoft YaHei UI", font_family).replace(
+    saved_theme = str(QSettings(ORG_NAME, APP_NAME).value("theme", "tech") or "tech")
+    global CURRENT_THEME
+    CURRENT_THEME = saved_theme if saved_theme in THEMES else "tech"
+    stylesheet = THEMES.get(saved_theme, STYLE_TECH).replace("Microsoft YaHei UI", font_family).replace(
         "__CHEVRON_UP__", resource_path("chevron-up.png").replace("\\", "/")
     ).replace(
         "__CHEVRON__", resource_path("chevron-down.png").replace("\\", "/")
@@ -4290,7 +6687,7 @@ def main():
     if sys.platform != "win32":
         raise SystemExit("此软件仅支持 Windows。")
     if getattr(sys, "frozen", False):
-        # 运行目录版 EXE 时自动生成/刷新本软件快捷方式，并修复桌面已有的“VODKA 启动器.lnk”空白图标/失效目标；失败不影响主流程，只写日志。
+        # 运行目录版 EXE 时自动生成/刷新本软件快捷方式，并修复桌面已有的启动器快捷方式空白图标/失效目标（重建为当前分支+版本名）；失败不影响主流程，只写日志。
         try:
             outcome = repair_desktop_shortcuts()
             if outcome["errors"]:
